@@ -32,7 +32,7 @@ import {
 
 import { createRenderer } from './renderer.js';
 import { createInput } from './input.js';
-import { generateLevel } from './generator.js';
+import * as generator from './generator.js';
 import { haptic } from '../../shared/haptics.js';
 import { playSound, setSoundEnabled, resumeAudio } from '../../shared/audio.js';
 import { recordLevel } from '../../shared/adaptive.js';
@@ -40,6 +40,7 @@ import { createHintSession, getHintTokens } from '../../shared/hints.js';
 import { createRetryOverlay, ResultType } from '../../shared/retry.js';
 import { quickShare, generateShareText, copyTextToClipboard } from '../../shared/share.js';
 import { shareUiAllowed } from '../../portal/share-policy.js';
+import { continuationEnabled, createContinuation } from '../../portal/continuation.js';
 import { encodeState, decodeState, isStateHash } from '../../shared/state-url.js';
 import { createSolveRecorder } from '../../shared/gameplay-share.js';
 import { setupPuzzleVisibilityHandler } from '../../shared/lifecycle.js';
@@ -80,6 +81,10 @@ class WaterSortGame {
     this.renderer = null;
     this.input = null;
 
+    // Generated continuation past the curated corpus (DN-1); null on the
+    // site, where the finite level list is the whole game.
+    this.continuation = null;
+
     // Interaction state
     this.selectedTube = null;
     this.animating = false;
@@ -114,6 +119,14 @@ class WaterSortGame {
       // Load levels
       await this.loadLevels();
 
+      // DN-1 (plan §1.1): portal builds continue past the curated corpus
+      // with deterministic generated levels (seed = level number) at the
+      // hardest curated tier. Created before daily mode can replace
+      // this.levels so the curated count stays 30. Null on the site build.
+      this.continuation = continuationEnabled()
+        ? createContinuation({ gameId: GAME_ID, generator, levels: this.levels })
+        : null;
+
       // A shared puzzle link (#s=...) takes precedence over daily/saved progress.
       const shared = this.readSharedState();
 
@@ -137,8 +150,12 @@ class WaterSortGame {
         this.loadProgress();
       }
 
-      // Create initial state first (needed for Phaser scene)
-      const level = this.levels[this.currentLevelIndex];
+      // Create initial state first (needed for Phaser scene). getLevel also
+      // resolves a saved continuation level past the curated corpus (DN-1);
+      // the last curated level is the fallback should generation fail.
+      const level = this.getLevel(this.currentLevelIndex)
+        ?? this.levels[this.levels.length - 1]
+        ?? this.getDefaultLevel();
       this.state = createInitialState(level);
 
       // Create renderer (Phaser game initialized with initial state)
@@ -221,7 +238,7 @@ class WaterSortGame {
    * Generate daily challenge level
    */
   generateDailyLevel() {
-    const level = generateLevel(this.dailySeed, 0.5);
+    const level = generator.generateLevel(this.dailySeed, 0.5);
     if (level) {
       this.levels = [level];
     }
@@ -232,7 +249,39 @@ class WaterSortGame {
    */
   loadProgress() {
     const stats = getGameStats(GAME_ID);
-    this.currentLevelIndex = Math.min(stats.lastLevel || 0, this.levels.length - 1);
+    // Portal continuation keeps saved progress beyond the curated corpus
+    // (DN-1); the site clamps to the finite level list as before.
+    this.currentLevelIndex = this.canContinue()
+      ? (stats.lastLevel || 0)
+      : Math.min(stats.lastLevel || 0, this.levels.length - 1);
+  }
+
+  /**
+   * Is generated continuation active? Portal builds only, and never in
+   * daily mode (the daily challenge is its own one-level session).
+   *
+   * @returns {boolean}
+   */
+  canContinue() {
+    return !!this.continuation && !this.isDailyMode;
+  }
+
+  /**
+   * Get the level object for a 0-based level index, curated or generated.
+   *
+   * DN-1: indices past the curated corpus resolve through the portal
+   * continuation (deterministic generated level, seed = level number). On
+   * the site, and in daily mode, indices past the corpus return undefined.
+   *
+   * @param {number} index
+   * @returns {Object|undefined}
+   */
+  getLevel(index) {
+    if (index >= 0 && index < this.levels.length) return this.levels[index];
+    if (index >= this.levels.length && this.canContinue()) {
+      return this.continuation.levelFor(index + 1) ?? undefined;
+    }
+    return undefined;
   }
 
   /**
@@ -349,11 +398,14 @@ class WaterSortGame {
    * Start a level
    */
   startLevel(index) {
-    if (index < 0 || index >= this.levels.length) return;
+    // Curated index bounds, or a generated level via continuation (DN-1).
+    // getLevel returns undefined past the corpus without continuation, so
+    // the site build still stops at the last curated level.
+    if (index < 0 || !this.getLevel(index)) return;
 
     if (index !== this.currentLevelIndex) this.levelRetries = 0;
     this.currentLevelIndex = index;
-    const level = this.levels[index];
+    const level = this.getLevel(index);
 
     this.state = createInitialState(level);
     this.history = createGameHistory(100);
@@ -361,7 +413,7 @@ class WaterSortGame {
 
     if (this.hintSession) { this.hintSession.destroy(); }
     if (this.renderer) this.renderer.setHintTube(null);
-    const rawLevel = this.levels[index];
+    const rawLevel = this.getLevel(index);
     this.hintSession = createHintSession({
       gameId: GAME_ID,
       level: rawLevel,
@@ -667,7 +719,7 @@ class WaterSortGame {
    * Handle win condition
    */
   async handleWin() {
-    const level = this.levels[this.currentLevelIndex];
+    const level = this.getLevel(this.currentLevelIndex);
     const stars = calculateStars(this.state.moves, level.optimal);
     this.lastStars = stars;
     const solveTime = Date.now() - (this.levelStartTime || Date.now());
@@ -780,9 +832,12 @@ class WaterSortGame {
 
   /**
    * Next level
+   *
+   * DN-1: portal builds keep advancing past the last curated level into
+   * deterministic generated levels; the site stops at the corpus end.
    */
   nextLevel() {
-    if (this.currentLevelIndex < this.levels.length - 1) {
+    if (this.currentLevelIndex < this.levels.length - 1 || this.canContinue()) {
       this.startLevel(this.currentLevelIndex + 1);
     }
   }
@@ -888,12 +943,19 @@ class WaterSortGame {
     const nonEmptyTubes = this.state.tubes.filter(t => t.segments.length > 0).length;
     this.tubesDisplay.textContent = `${nonEmptyTubes}`;
 
-    const levelText = this.isDailyMode ? 'Daily Challenge' : `Level ${this.currentLevelIndex + 1} / ${this.levels.length}`;
+    // DN-1: portal builds show "Level N" without a total — there is no last
+    // level once generated continuation is active. The site keeps the
+    // "N / total" progress text.
+    const levelText = this.isDailyMode
+      ? 'Daily Challenge'
+      : this.canContinue()
+        ? `Level ${this.currentLevelIndex + 1}`
+        : `Level ${this.currentLevelIndex + 1} / ${this.levels.length}`;
     this.levelProgress.textContent = levelText;
 
     this.btnUndo.disabled = !this.history || !this.history.canUndo();
     this.btnPrev.disabled = this.currentLevelIndex === 0;
-    this.btnNext.disabled = this.currentLevelIndex >= this.levels.length - 1;
+    this.btnNext.disabled = this.currentLevelIndex >= this.levels.length - 1 && !this.canContinue();
   }
 
   /**
