@@ -38,7 +38,8 @@ import { playSound, setSoundEnabled, resumeAudio } from '../../shared/audio.js';
 import { recordLevel } from '../../shared/adaptive.js';
 import { createHintSession, getHintTokens } from '../../shared/hints.js';
 import { createRetryOverlay, ResultType } from '../../shared/retry.js';
-import { quickShare, generateShareText } from '../../shared/share.js';
+import { quickShare, generateShareText, copyTextToClipboard } from '../../shared/share.js';
+import { shareUiAllowed } from '../../portal/share-policy.js';
 import { encodeState, decodeState, isStateHash } from '../../shared/state-url.js';
 import { createSolveRecorder } from '../../shared/gameplay-share.js';
 import { setupPuzzleVisibilityHandler } from '../../shared/lifecycle.js';
@@ -301,8 +302,12 @@ class WaterSortGame {
     this.btnSound.addEventListener('click', () => this.toggleSound());
     this.btnSettings.addEventListener('click', () => this.showSettings());
 
+    // DN-7: the header share button is site-only UI. Portal builds strip it
+    // from the markup (data-portal-strip) and the wiring is additionally
+    // gated on the share capability (shareUiAllowed), so no clipboard path
+    // can be reached where share UI is banned.
     const shareBtn = document.getElementById('btn-share');
-    if (shareBtn) shareBtn.addEventListener('click', () => this.shareState());
+    if (shareBtn && shareUiAllowed()) shareBtn.addEventListener('click', () => this.shareState());
 
     // Win overlay buttons
     document.getElementById('btn-replay').addEventListener('click', () => {
@@ -501,21 +506,21 @@ class WaterSortGame {
   /**
    * Encode the current puzzle into a #s=… link, put it in the address bar and
    * copy it to the clipboard so it can be shared / resumed later.
+   *
+   * DN-7 (bead mobgame-87af068f): the whole action is gated on shareUiAllowed
+   * and the clipboard write goes through shared/share.js — portal builds
+   * alias that module to a no-op stub, so the bundle carries neither the
+   * clipboard API nor this UI (portals ban clipboard access and share
+   * prompts; the checker greps for both).
    */
   async shareState() {
-    if (!this.state) return;
+    if (!this.state || !shareUiAllowed()) return;
     const hash = encodeState(GAME_ID, this.serializeState());
     window.location.hash = hash;
-    let copied = false;
-    try {
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        await navigator.clipboard.writeText(window.location.href);
-        copied = true;
-      }
-    } catch {
-      // Clipboard access can be denied (permissions/insecure context); the hash
-      // is still in the address bar and shareable.
-    }
+    // Resolves false when the clipboard is unavailable or denied
+    // (permissions/insecure context); the hash is still in the address bar
+    // and shareable.
+    const copied = await copyTextToClipboard(window.location.href);
     announce(copied ? 'Puzzle link copied to clipboard.' : 'Puzzle link added to the address bar.');
   }
 

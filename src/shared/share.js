@@ -162,6 +162,30 @@ export async function shareViaWebAPI(options) {
 }
 
 /**
+ * Copy text to the clipboard. Resolves true on success, false when the
+ * clipboard API is unavailable or the write is denied (permissions,
+ * insecure context).
+ *
+ * Games call this instead of touching navigator.clipboard directly so the
+ * whole clipboard path lives in a module portal builds alias away (plan
+ * §6.4 DN-7, bead mobgame-87af068f) — YouTube bans clipboard access, and
+ * the portal checker greps the bundle for clipboard.writeText.
+ * @param {string} text
+ * @returns {Promise<boolean>}
+ */
+export async function copyTextToClipboard(text) {
+  try {
+    if (typeof navigator === 'undefined' || !navigator.clipboard || !navigator.clipboard.writeText) {
+      return false;
+    }
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Share to a specific platform
  * @param {string} platformId - Platform identifier
  * @param {Object} options - Share options
@@ -221,12 +245,9 @@ export async function shareToPlatform(platformId, options) {
       };
 
     case 'copyLink':
-      try {
-        await navigator.clipboard.writeText(url || window.location.href);
-        return { success: true, message: 'Link copied to clipboard!' };
-      } catch {
-        return { success: false, message: 'Failed to copy link' };
-      }
+      return (await copyTextToClipboard(url || window.location.href))
+        ? { success: true, message: 'Link copied to clipboard!' }
+        : { success: false, message: 'Failed to copy link' };
 
     default:
       return { success: false, message: 'Platform not implemented' };
@@ -702,6 +723,7 @@ export default {
   getAvailablePlatforms,
   shareViaWebAPI,
   shareToPlatform,
+  copyTextToClipboard,
   downloadVideo,
   showShareOverlay,
   hideShareOverlay,

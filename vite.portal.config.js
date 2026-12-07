@@ -19,8 +19,10 @@
 //
 // HTML transform: strips site-only markup (PWA manifest link,
 // apple-mobile-web-app meta, OG/twitter meta, inline service-worker
-// registration — the HTML half of portalStrip()) and injects the portal
-// SDK <script> as the FIRST element in <head>.
+// registration — the HTML half of portalStrip()) and every element marked
+// data-portal-strip (site-only UI: the Back link and share buttons — bead
+// mobgame-87af068f), then injects the portal SDK <script> as the FIRST
+// element in <head>.
 //
 // Aliases (DN-2/DN-7): '@portal/adapter' resolves to
 // src/portal/adapters/<portal>.js so exactly one adapter enters the graph;
@@ -113,6 +115,52 @@ export function stripSiteOnlyMarkup(html) {
   return out;
 }
 
+// HTML void elements: a data-portal-strip on one removes just the tag.
+const VOID_ELEMENTS = new Set([
+  'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input',
+  'link', 'meta', 'param', 'source', 'track', 'wbr',
+]);
+
+// Elements marked data-portal-strip are site-only UI (the Back link, the
+// header share button, the daily-share button) and must not reach a portal
+// bundle — portals ban external navigation links and share surfaces (plan
+// §6.4, bead mobgame-87af068f). The attribute is inert on the site: no site
+// CSS or JS reads it.
+//
+// A marked element is removed whole (open tag through its closer). Marked
+// elements must not nest their own tag name — true for every current use
+// (<a>…<span>…</span></a>, <button>…<span>…</span></button>); on a missing
+// closer the original markup is kept rather than corrupting the page.
+// Commented-out markup is not special-cased: it cannot ship in a minified
+// bundle and no commented element carries the attribute today.
+export function removePortalStripElements(html) {
+  const out = [];
+  const openRe = /<([a-zA-Z][a-zA-Z0-9-]*)\b[^>]*\bdata-portal-strip\b[^>]*>/g;
+  let last = 0;
+  let m;
+  while ((m = openRe.exec(html)) !== null) {
+    const [open, tag] = m;
+    out.push(html.slice(last, m.index));
+    const name = tag.toLowerCase();
+    if (VOID_ELEMENTS.has(name)) {
+      last = openRe.lastIndex;
+      continue;
+    }
+    const closerRe = new RegExp(`</${name}\\s*>`, 'i');
+    const rest = html.slice(openRe.lastIndex);
+    const closer = closerRe.exec(rest);
+    if (!closer) {
+      // Malformed: keep the open tag and continue scanning after it.
+      out.push(open);
+      last = openRe.lastIndex;
+      continue;
+    }
+    last = openRe.lastIndex + closer.index + closer[0].length;
+  }
+  out.push(html.slice(last));
+  return out.join('');
+}
+
 export function injectPortalSdk(html, portal) {
   const src = PORTAL_SDK_SCRIPTS[portal];
   if (!src) return html;
@@ -127,7 +175,7 @@ function portalHtmlTransform({ portal }) {
     transformIndexHtml: {
       order: 'pre',
       handler(html) {
-        return injectPortalSdk(stripSiteOnlyMarkup(html), portal);
+        return injectPortalSdk(removePortalStripElements(stripSiteOnlyMarkup(html)), portal);
       },
     },
   };
@@ -170,6 +218,44 @@ function flattenPortalOutput({ game, runtimeFiles = GAME_RUNTIME_FILES }) {
         const file = join(srcGame, name);
         if (existsSync(file)) copyFileSync(file, join(outDir, name));
       }
+    },
+  };
+}
+
+// Levels data inlining (plan §6.4 "inline levels.json as a module import in
+// portal builds", bead mobgame-87af068f). Portals ban runtime data fetches —
+// YouTube's CSP keeps connect-src at 'self' and remote level fetching is
+// banned outright — while the site build keeps fetching levels.json.
+//
+// Every game entry loads levels with exactly `fetch(LEVELS_URL)` and reads
+// `.json()` off the awaited result. The transform swaps that one call for a
+// Response-shaped shim around a static JSON import, so each game's
+// loadLevels() body (try/catch, fallback) is untouched and the entry chunk
+// carries the parsed data with no `levels.json` fetch literal left in the
+// bundle.
+const LEVELS_FETCH_TOKEN = 'fetch(LEVELS_URL)';
+
+export function inlineLevelsFetch(code) {
+  if (!code.includes(LEVELS_FETCH_TOKEN)) return null;
+  return {
+    code: [
+      "import __PORTAL_LEVELS__ from './levels.json';",
+      'const __PORTAL_LEVELS_RESPONSE__ = { json: () => Promise.resolve(__PORTAL_LEVELS__) };',
+      code.replaceAll(LEVELS_FETCH_TOKEN, '__PORTAL_LEVELS_RESPONSE__'),
+    ].join('\n'),
+    map: null,
+  };
+}
+
+function portalInlineLevels({ game }) {
+  const dirNeedle = `/src/games/${game}/`;
+  return {
+    name: 'portal-inline-levels',
+    enforce: 'pre',
+    transform(code, id) {
+      const path = id.split('?')[0].replaceAll('\\', '/');
+      if (!path.includes(dirNeedle)) return null;
+      return inlineLevelsFetch(code);
     },
   };
 }
@@ -225,6 +311,7 @@ export function createPortalConfig({ game, portal, root, outDir } = {}) {
     },
     plugins: [
       portalStubAliases(),
+      portalInlineLevels({ game }),
       portalHtmlTransform({ portal }),
       flattenPortalOutput({ game }),
     ],

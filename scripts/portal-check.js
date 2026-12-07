@@ -27,6 +27,7 @@ import {
   extractCssRefs,
   extractHtmlRefs,
   extractJsRefs,
+  extractScriptSrcs,
   fmtKB,
   fmtMB,
   gzipSize,
@@ -36,6 +37,8 @@ import {
   readBinaryFile,
   readTextFile,
   resolveEntryGraph,
+  stripJsComments,
+  stripScanComments,
   walkDir,
   PORTAL_SDKS,
 } from './portal-lib.js';
@@ -135,6 +138,16 @@ const RULES = {
     ? [finding('file-count', 'error', '(bundle)', `${ctx.files.length} files exceeds the 50-file bundle budget`)]
     : []),
 
+  // Portal bundle analyzers (YouTube's) reject file names outside a safe
+  // charset: every path segment must match ^[a-zA-Z0-9._-]+$ — no spaces,
+  // '+', ';' or other shell/CSP-hostile characters (plan §14, bead
+  // mobgame-87af068f).
+  'file-name': (ctx) => ctx.files.flatMap(({ path }) => {
+    const bad = path.split('/').filter((seg) => !/^[a-zA-Z0-9._-]+$/.test(seg));
+    if (bad.length === 0) return [];
+    return [finding('file-name', 'error', path, `file name segment(s) ${bad.map((s) => `"${trunc(s, 40)}"`).join(', ')} do not match ^[a-zA-Z0-9._-]+$`)];
+  }),
+
   // HTML src/href/srcset starting with '/' (vite must emit relative paths).
   'absolute-path': (ctx) => {
     const out = [];
@@ -177,6 +190,31 @@ const RULES = {
     return out;
   },
 
+  // HTML <script src> values: bundle-relative, or exactly the expected
+  // portal SDK loader. external-url allows any reference on the SDK's
+  // ORIGIN; this rule is script-element-specific (plan §14): the only
+  // external script a bundle may load is that portal's own SDK script — no
+  // second tag, no other path on the SDK origin, and nothing external at
+  // all for none/fake builds.
+  'extra-script-origin': (ctx) => {
+    const expected = ctx.expectedSdk?.script ?? null;
+    const out = [];
+    for (const [path, content] of ctx.texts) {
+      const ext = path.slice(path.lastIndexOf('.') + 1).toLowerCase();
+      if (ext !== 'html' && ext !== 'htm') continue;
+      const seen = new Set();
+      for (const src of extractScriptSrcs(content)) {
+        if (!isExternalRef(src)) continue;
+        if (expected && (src === expected || src.split(/[?#]/)[0] === expected)) continue;
+        const key = src;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push(finding('extra-script-origin', 'error', path, `external <script src> "${trunc(src)}" is not the expected ${ctx.expectedPortal} SDK script`));
+      }
+    }
+    return out;
+  },
+
   // A build for a portal with a required script URL must reference it.
   'sdk-missing': (ctx) => {
     const { portal, expectedSdk, sdkRefs } = ctx;
@@ -205,7 +243,125 @@ const RULES = {
     }
     return out;
   },
+
+  // --- banned-API rules (plan §14, bead mobgame-87af068f) --------------------
+  //
+  // Each fires on a banned token in comment-stripped scanned text (never in
+  // a comment), on a banned file name, or on banned HTML markup. Tokens are
+  // matched on minification-stable shapes: property accesses like
+  // navigator.share survive minifiers verbatim.
+
+  // A service worker outlives the page and would keep running off-portal;
+  // bundles ship neither one nor any registration call.
+  'service-worker': (ctx) => bannedFindings(ctx, 'service-worker', {
+    tokenRe: /\bserviceWorker\b/,
+    fileNames: ['sw.js', 'service-worker.js', 'serviceworker.js'],
+    detail: (path) => `references the service worker API (navigator.serviceWorker); portal bundles must not register one`,
+    fileDetail: (name) => `"${name}" is a service worker script; portal bundles must not ship one`,
+  }),
+
+  // No PWA install surface: no manifest file, no manifest link, no
+  // manifest.json reference.
+  'pwa-manifest': (ctx) => bannedFindings(ctx, 'pwa-manifest', {
+    tokenRe: /\bmanifest\.json\b/,
+    fileNames: ['manifest.json'],
+    htmlPattern: /<link\b[^>]*\brel=["']manifest["'][^>]*>/i,
+    detail: () => `references manifest.json; portal bundles must not carry the site's PWA manifest`,
+    fileDetail: (name) => `"${name}" is a PWA manifest; portal bundles must not ship one`,
+    htmlDetail: (path) => `<link rel="manifest"> in ${path}; portal bundles must not carry the site's PWA manifest`,
+  }),
+
+  // Share UI: navigator.share in code, or share-button markup in HTML
+  // (header share buttons, data-action="share"). Deliberately HTML-only for
+  // markup: runtime-hidden share templates survive as dead JS strings even
+  // when correctly gated (RetryOverlay), and the API token is the real ban.
+  'share-ui': (ctx) => bannedFindings(ctx, 'share-ui', {
+    tokenRe: /navigator\.(?:webkit)?share\b/,
+    htmlPattern: /(?:\bid=["'][^"']*btn-share[^"']*["']|\bdata-action=["']share["']|\baria-label=["'][^"']*share[^"']*["'])/i,
+    detail: () => `calls navigator.share; portal builds must not offer sharing`,
+    htmlDetail: () => `share button markup; portal builds must not offer sharing`,
+  }),
+
+  // QR codes (and graphics resembling them) are banned outright by YouTube;
+  // no QR encoder module or qrcode identifier may ship.
+  'qr-code': (ctx) => bannedFindings(ctx, 'qr-code', {
+    tokenRe: /qrcode/i,
+    detail: (path) => `QR-code code in ${path}; portals ban QR codes`,
+  }),
+
+  // Clipboard access is banned except in response to an explicit paste; the
+  // build ships no clipboard path at all (shared/share.js, the only module
+  // allowed to touch it on the site, is aliased out of portal builds).
+  'clipboard': (ctx) => bannedFindings(ctx, 'clipboard', {
+    tokenRe: /\bclipboard\.(?:writeText|readText|read)\b|navigator\.clipboard\b/,
+    detail: () => `accesses the clipboard; portals ban clipboard access`,
+  }),
+
+  // No fullscreen button: the site's game shell owns viewport UI; portal
+  // bundles render inside the portal's own player frame.
+  'fullscreen-button': (ctx) => bannedFindings(ctx, 'fullscreen-button', {
+    tokenRe: /\b(?:webkit|moz|ms)?[Rr]equestFullscreen\b/,
+    detail: () => `calls requestFullscreen; portal builds must not enter fullscreen`,
+  }),
+
+  // Game data is bundled, not fetched: no request-capable literal may
+  // target levels.json (plan §6.4 "inline levels.json as a module import in
+  // portal builds"). Reuses the request-only extraction from external-url,
+  // so comments and data strings never fire.
+  'levels-fetch': (ctx) => {
+    const out = [];
+    for (const [path, refs] of ctx.refs) {
+      const ext = path.slice(path.lastIndexOf('.') + 1).toLowerCase();
+      if (!['js', 'mjs', 'cjs'].includes(ext)) continue;
+      for (const { value } of refs) {
+        if (/levels\.json(?:[?#].*)?$/i.test(value)) {
+          out.push(finding('levels-fetch', 'error', path, `runtime fetch of "${trunc(value)}" — levels data must be inlined in portal builds`));
+        }
+      }
+    }
+    return out;
+  },
+
+  // YouTube-only (plan §14): navigator.language / navigator.languages are
+  // banned; a youtube build must read locale through the facade getLocale
+  // (SDK getLanguage). Other portals permit it — the none fallback adapter
+  // uses navigator.language by design, so this rule no-ops everywhere else.
+  'navigator-language': (ctx) => {
+    if (ctx.expectedPortal !== 'youtube') return [];
+    const out = [];
+    for (const [path, content] of ctx.texts) {
+      const ext = path.slice(path.lastIndexOf('.') + 1).toLowerCase();
+      if (!['js', 'mjs', 'cjs'].includes(ext)) continue;
+      if (/navigator\.languages?\b/.test(stripJsComments(content))) {
+        out.push(finding('navigator-language', 'error', path, `reads navigator.language(s); a youtube build must use the SDK's getLanguage (facade getLocale)`));
+      }
+    }
+    return out;
+  },
 };
+
+// Shared engine for the banned-API rules. Scans comment-stripped text of
+// every scanned file (stripScanComments), one finding per file per shape:
+// tokenRe hit, banned file basename, banned HTML pattern.
+function bannedFindings(ctx, rule, { tokenRe, fileNames = [], htmlPattern = null, detail, fileDetail, htmlDetail }) {
+  const out = [];
+  if (fileNames.length > 0) {
+    const banned = new Set(fileNames.map((n) => n.toLowerCase()));
+    for (const f of ctx.files) {
+      const base = f.path.slice(f.path.lastIndexOf('/') + 1).toLowerCase();
+      if (banned.has(base)) out.push(finding(rule, 'error', f.path, fileDetail(base)));
+    }
+  }
+  const isHtml = (p) => /\.(html?|htm)$/i.test(p);
+  for (const [path, content] of ctx.texts) {
+    const stripped = stripScanComments(path, content);
+    if (tokenRe && tokenRe.test(stripped)) out.push(finding(rule, 'error', path, detail(path)));
+    if (htmlPattern && isHtml(path) && htmlPattern.test(stripped)) {
+      out.push(finding(rule, 'error', path, htmlDetail(path)));
+    }
+  }
+  return out;
+}
 
 // --- main -------------------------------------------------------------------
 
@@ -251,7 +407,7 @@ function main() {
   if (unknown.length > 0) usageError(`unknown rule(s): ${unknown.join(', ')}`);
 
   const files = walkDir(bundleDir);
-  const { refs } = scanBundle(bundleDir, files);
+  const { texts, refs } = scanBundle(bundleDir, files);
 
   // SDK references across all scanned files, grouped by owning portal.
   const sdkRefs = new Map();
@@ -267,6 +423,7 @@ function main() {
   const ctx = {
     dir: bundleDir,
     files,
+    texts,
     refs,
     portal,
     totalBytes: files.reduce((s, f) => s + f.bytes, 0),

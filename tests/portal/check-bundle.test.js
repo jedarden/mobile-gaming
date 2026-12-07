@@ -29,8 +29,10 @@ import {
   extractCssRefs,
   extractHtmlRefs,
   extractJsRefs,
+  extractScriptSrcs,
   parseGamesJson,
   resolveVersionFromGamesJson,
+  stripJsComments,
 } from '../../scripts/portal-lib.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url)); // tests/portal
@@ -55,11 +57,11 @@ function materialize(name, populate) {
 }
 
 // Run the checker as a CLI process. --game selects bundle mode: the full
-// first rule set runs against --dir. Default output is JSON (one object on
+// rule set runs against --dir. Default output is JSON (one object on
 // stdout's last line).
 function runCheck(dirPath, { portal = 'none', game = 'fixture', rules = null, json = true } = {}) {
   const args = [CHECKER, '--dir', dirPath, '--portal', portal];
-  if (game) args.push('--game', game); // bundle mode: all eight rules
+  if (game) args.push('--game', game); // bundle mode: full rule set
   if (rules) args.push('--rules', rules);
   if (json) args.push('--json');
   const r = spawnSync(process.execPath, args, { encoding: 'utf8' });
@@ -122,6 +124,22 @@ describe('portal-check: one violating fixture per first-rule-set rule', () => {
     { rule: 'external-url', portal: 'none' },
     { rule: 'sdk-missing', portal: 'crazygames' },
     { rule: 'sdk-foreign', portal: 'crazygames' },
+    // Second rule set (bead mobgame-87af068f, plan §14 Scenario 5). Each
+    // fixture is static (index.html + assets/entry.js) and violates exactly
+    // its own rule; every other rule passes it.
+    { rule: 'service-worker', portal: 'none' },
+    { rule: 'pwa-manifest', portal: 'none' },
+    { rule: 'share-ui', portal: 'none' },
+    { rule: 'qr-code', portal: 'none' },
+    { rule: 'clipboard', portal: 'none' },
+    { rule: 'fullscreen-button', portal: 'none' },
+    { rule: 'file-name', portal: 'none' },
+    { rule: 'levels-fetch', portal: 'none' },
+    // extra-script-origin needs an expected SDK script to compare against.
+    { rule: 'extra-script-origin', portal: 'crazygames' },
+    // navigator-language is YouTube-only (plan §14): the rule fires on a
+    // youtube build (asserted here) and no-ops otherwise (asserted below).
+    { rule: 'navigator-language', portal: 'youtube' },
   ];
 
   for (const { rule, portal, populate } of CASES) {
@@ -144,6 +162,123 @@ describe('portal-check: one violating fixture per first-rule-set rule', () => {
 function parseJsonLine(out) {
   return JSON.parse(out.trim().split('\n').at(-1));
 }
+
+// --- second rule set semantics (bead mobgame-87af068f) ------------------------
+
+describe('portal-check: second-rule-set scope semantics', () => {
+  it('navigator-language no-ops for non-youtube portals (YouTube-only rule)', () => {
+    const dir = materialize('navigator-language');
+    // A crazygames build never triggers the rule — the none fallback adapter
+    // reads navigator.language by design and other portals permit it.
+    const r = runCheck(dir, { portal: 'crazygames', rules: 'navigator-language' });
+    expect(r.status).toBe(0);
+    const out = parseJsonLine(r.stdout);
+    expect(out.pass).toBe(true);
+    expect(out.findings).toEqual([]);
+  });
+
+  it('share-ui ignores runtime-hidden share templates in JS strings', () => {
+    // The real portal bundles keep RetryOverlay's gated share markup as a
+    // dead JS string (both template branches survive minification); the
+    // API token and the HTML markup are the actual bans.
+    const dir = materialize('share-ui');
+    writeFileSync(join(dir, 'assets/entry.js'), [
+      `const hidden = '<button class="mg-btn" data-action="share">Share</button>';`,
+      `document.body.innerHTML = '<div id="game"></div>';`,
+      '',
+    ].join('\n'));
+    writeFileSync(
+      join(dir, 'index.html'),
+      '<!DOCTYPE html>\n<html lang="en"><head><meta charset="UTF-8">'
+        + '<title>clean</title><script type="module" src="./assets/entry.js"></script></head>'
+        + '<body><div id="game"></div></body></html>\n',
+    );
+    const r = runCheck(dir, { portal: 'none', rules: 'share-ui' });
+    expect(r.status).toBe(0);
+    expect(parseJsonLine(r.stdout).findings).toEqual([]);
+  });
+
+  it('extra-script-origin allows exactly the expected SDK script and bundle-relative srcs', () => {
+    const dir = materialize('extra-script-origin');
+    const expected = 'https://sdk.crazygames.com/crazygames-sdk-v3.js';
+    writeFileSync(
+      join(dir, 'index.html'),
+      '<!DOCTYPE html>\n<html lang="en"><head><meta charset="UTF-8">'
+        + `<title>clean</title><script src="${expected}"></script>`
+        + '<script type="module" src="./assets/entry.js"></script></head>'
+        + '<body><div id="game"></div></body></html>\n',
+    );
+    // Only the two script rules need to hold; the fixture has no SDK ref in
+    // JS, so sdk-missing is not part of this assertion.
+    const r = runCheck(dir, { portal: 'crazygames', rules: 'extra-script-origin,external-url' });
+    expect(r.status).toBe(0);
+    expect(parseJsonLine(r.stdout).findings).toEqual([]);
+  });
+
+  it('a second external script — even on the SDK origin — violates extra-script-origin', () => {
+    const dir = materialize('extra-script-origin');
+    writeFileSync(
+      join(dir, 'index.html'),
+      '<!DOCTYPE html>\n<html lang="en"><head><meta charset="UTF-8">'
+        + '<title>clean</title>'
+        + '<script src="https://sdk.crazygames.com/crazygames-sdk-v3.js"></script>'
+        + '<script src="https://sdk.crazygames.com/extra.js"></script>'
+        + '<script type="module" src="./assets/entry.js"></script></head>'
+        + '<body><div id="game"></div></body></html>\n',
+    );
+    const r = runCheck(dir, { portal: 'crazygames', rules: 'extra-script-origin' });
+    expect(r.status).toBe(1);
+    const findings = parseJsonLine(r.stdout).findings.filter((f) => f.rule === 'extra-script-origin');
+    expect(findings).toHaveLength(1);
+    expect(findings[0].detail).toContain('https://sdk.crazygames.com/extra.js');
+  });
+});
+
+// --- portal-lib: comment-stripping and script extraction contracts -----------
+
+describe('portal-lib: stripJsComments keeps strings, drops comments', () => {
+  it('drops line and block comments, keeps string content verbatim', () => {
+    const src = [
+      `// navigator.share comment must not count`,
+      `/* navigator.clipboard.writeText in a banner */`,
+      `const a = 'serviceWorker' in navigator;`,
+      `const b = "url https://x/no-comment";`,
+    ].join('\n');
+    const stripped = stripJsComments(src);
+    expect(stripped).not.toContain('navigator.share');
+    expect(stripped).not.toContain('navigator.clipboard');
+    // Strings survive byte-for-byte, so real usages written as strings fire.
+    expect(stripped).toContain(`'serviceWorker' in navigator`);
+    expect(stripped).toContain('https://x/no-comment');
+    // Comment bytes became spaces, not deletions.
+    expect(stripped.split('\n')).toHaveLength(4);
+  });
+
+  it('handles regex division ambiguity and unterminated strings without throwing', () => {
+    const lineSrc = 'let x = 1; // navigator.share';
+    const line = stripJsComments(lineSrc);
+    expect(line).not.toContain('navigator.share');
+    expect(line).toHaveLength(lineSrc.length); // spaces, not deletions
+    expect(stripJsComments("const s = 'open")).toBe("const s = 'open");
+    expect(stripJsComments('const t = `line1\nline2 ${x} end`;')).toContain('line2 ${x} end');
+  });
+});
+
+describe('portal-lib: extractScriptSrcs reads script tags only', () => {
+  it('collects src from script tags in both quote styles and ignores comments', () => {
+    const html = [
+      '<script src="https://sdk.example/a.js"></script>',
+      "<script src='./assets/b.js'></script>",
+      '<script type="module">inline()</script>',
+      '<!-- <script src="https://dead.example/c.js"></script> -->',
+      '<link href="https://not-a-script.example/x.css" rel="stylesheet">',
+    ].join('\n');
+    expect(extractScriptSrcs(html)).toEqual([
+      'https://sdk.example/a.js',
+      './assets/b.js',
+    ]);
+  });
+});
 
 // --- clean fixture passes everything -----------------------------------------
 
@@ -221,7 +356,7 @@ describe('portal-check: external-url scope is request-only', () => {
 
   it('inert fixture passes the full bundle rule set too', () => {
     const dir = materialize('external-url-inert');
-    const r = runCheck(dir, { portal: 'none' }); // --game: all eight rules
+    const r = runCheck(dir, { portal: 'none' }); // --game: full rule set
     expect(r.status).toBe(0);
     expect(parseJsonLine(r.stdout).findings).toEqual([]);
   });

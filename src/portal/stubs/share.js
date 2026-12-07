@@ -36,6 +36,10 @@ export function downloadVideo() {
   return Promise.resolve(false);
 }
 
+export function copyTextToClipboard() {
+  return Promise.resolve(false);
+}
+
 export function createShareOverlay() {
   return null;
 }
@@ -66,6 +70,7 @@ export default {
   getAvailablePlatforms,
   shareViaWebAPI,
   shareToPlatform,
+  copyTextToClipboard,
   downloadVideo,
   createShareOverlay,
   showShareOverlay,

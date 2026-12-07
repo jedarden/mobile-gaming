@@ -9,6 +9,7 @@ import { storage } from './storage.js';
 import { BLUISH_GREEN, BLUE, ORANGE, GRAY } from './colors.js';
 import { playSound } from './audio.js';
 import * as portal from '../portal/portal.js';
+import { shareUiAllowed } from '../portal/share-policy.js';
 
 const STORAGE_KEY_PREFIX = 'failures:';
 
@@ -351,13 +352,22 @@ export class RetryOverlay {
 
   /**
    * Render win buttons
+   *
+   * DN-7 (bead mobgame-87af068f): the Share action renders only where share
+   * UI is allowed — always on the site, on portal builds only when the
+   * adapter grants the share capability (shareUiAllowed()). Portals ban
+   * share prompts; the checker greps portal bundles for share surfaces.
    */
   _renderWinButtons() {
     let html = `<button class="mg-btn mg-btn-primary" data-action="next">Next Level</button>`;
 
+    const shareButton = shareUiAllowed()
+      ? `<button class="mg-btn mg-btn-outline" data-action="share">Share</button>`
+      : '';
+
     html += `<div class="mg-btn-row">
       <button class="mg-btn mg-btn-secondary" data-action="retry">Replay</button>
-      <button class="mg-btn mg-btn-outline" data-action="share">Share</button>
+      ${shareButton}
     </div>`;
 
     return html;

@@ -10,18 +10,33 @@
 // `checkerVersion` (plan §7.1) is the semantic version of the rule set a
 // manifest was produced under. Bump when a rule, threshold or manifest schema
 // changes.
-export const CHECKER_VERSION = '1.0.0';
+export const CHECKER_VERSION = '1.1.0';
 
-// Rule ids (plan §14, first rule set). Array order defines report order.
+// Rule ids (plan §14). Array order defines report order. `total-size` …
+// `sdk-foreign` are the first rule set (bead mobgame-436d178b and
+// mobgame-448e4329); `file-name` … `navigator-language` are the second
+// (bead mobgame-87af068f). The remaining YouTube-only rules of §14
+// (page-visibility, local-storage-progress, web-worker, esc-prevent-default)
+// belong to later portal beads.
 export const RULE_IDS = [
   'total-size',
   'initial-size',
   'file-size',
   'file-count',
+  'file-name',
   'absolute-path',
   'external-url',
+  'extra-script-origin',
   'sdk-missing',
   'sdk-foreign',
+  'service-worker',
+  'pwa-manifest',
+  'share-ui',
+  'qr-code',
+  'clipboard',
+  'fullscreen-button',
+  'levels-fetch',
+  'navigator-language',
 ];
 
 // Budgets (plan §12). 1024-byte KB/MiB, matching scripts/check-bundle-size.js.
@@ -110,6 +125,78 @@ export function sha256(buf) {
 // by the string-aware JS scanner; CSS never has line comments.
 export function stripBlockComments(src) {
   return src.replace(/\/\*[\s\S]*?\*\//g, '');
+}
+
+// Remove JS line and block comments while preserving strings and template
+// literals byte-for-byte, so banned-API token scans (share-ui, clipboard,
+// …) never fire inside a comment but do fire on real usages — including a
+// usage written as a string, like 'serviceWorker' in navigator. Comment
+// bytes become spaces, keeping the rest of the scan position-stable.
+export function stripJsComments(src) {
+  let out = '';
+  let i = 0;
+  const n = src.length;
+  while (i < n) {
+    const c = src[i];
+    if (c === '/' && src[i + 1] === '/') {
+      const end = src.indexOf('\n', i);
+      const stop = end === -1 ? n : end;
+      out += ' '.repeat(stop - i);
+      i = stop;
+      continue;
+    }
+    if (c === '/' && src[i + 1] === '*') {
+      const close = src.indexOf('*/', i + 2);
+      const stop = close === -1 ? n : close + 2;
+      out += src.slice(i, stop).replace(/[^\n]/g, ' ');
+      i = stop;
+      continue;
+    }
+    if (c === "'" || c === '"' || c === '`') {
+      const start = i;
+      i += 1;
+      while (i < n) {
+        if (src[i] === '\\') { i += 2; continue; }
+        if (src[i] === c) { i += 1; break; }
+        // A raw newline ends an unterminated single-line string; template
+        // literals may span lines.
+        if (c !== '`' && src[i] === '\n') break;
+        i += 1;
+      }
+      out += src.slice(start, i);
+      continue;
+    }
+    out += c;
+    i += 1;
+  }
+  return out;
+}
+
+// Comment-stripped text for banned-API token scans, per file extension.
+// HTML loses <!-- --> comments (extractHtmlRefs's rule), CSS loses block
+// comments, JS loses line/block comments string-aware (stripJsComments).
+export function stripScanComments(path, content) {
+  const ext = path.slice(path.lastIndexOf('.') + 1).toLowerCase();
+  if (ext === 'html' || ext === 'htm') return content.replace(/<!--[\s\S]*?-->/g, '');
+  if (ext === 'css') return stripBlockComments(content);
+  if (['js', 'mjs', 'cjs'].includes(ext)) return stripJsComments(content);
+  return content;
+}
+
+const SCRIPT_SRC_RE = /<script\b[^>]*\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/gi;
+
+// src values of <script> tags in one HTML document, comments stripped — a
+// commented-out script tag cannot load. Used by the extra-script-origin rule.
+export function extractScriptSrcs(html) {
+  const cleaned = html.replace(/<!--[\s\S]*?-->/g, '');
+  const out = [];
+  SCRIPT_SRC_RE.lastIndex = 0;
+  let m;
+  while ((m = SCRIPT_SRC_RE.exec(cleaned)) !== null) {
+    const value = m[1] ?? m[2] ?? m[3] ?? '';
+    if (value !== '') out.push(value);
+  }
+  return out;
 }
 
 // --- JS string-literal scanner ---------------------------------------------

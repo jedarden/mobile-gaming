@@ -29,6 +29,8 @@ import {
   REPO_ROOT,
   createPortalConfig,
   injectPortalSdk,
+  inlineLevelsFetch,
+  removePortalStripElements,
   stripSiteOnlyMarkup,
 } from '../../vite.portal.config.js';
 
@@ -184,6 +186,71 @@ describe('stripSiteOnlyMarkup (HTML half of portalStrip)', () => {
   });
 });
 
+describe('removePortalStripElements (data-portal-strip, bead mobgame-87af068f)', () => {
+  it('removes marked elements whole, including their children', () => {
+    const html = [
+      '<body>',
+      '<a href="../../" class="back-link" aria-label="Back to games" data-portal-strip><span aria-hidden="true">&larr;</span> Back</a>',
+      '<h1>Game</h1>',
+      '<button id="btn-share" aria-label="Share this puzzle" data-portal-strip><span aria-hidden="true">🔗</span></button>',
+      '<button id="btn-settings">Settings</button>',
+      '</body>',
+    ].join('\n');
+    const out = removePortalStripElements(html);
+    expect(out).not.toContain('back-link');
+    expect(out).not.toContain('btn-share');
+    expect(out).not.toContain('data-portal-strip');
+    expect(out).toContain('<h1>Game</h1>');
+    expect(out).toContain('<button id="btn-settings">Settings</button>');
+  });
+
+  it('removes marked void elements as bare tags and leaves unmarked siblings', () => {
+    const html = '<body><img src="./icon.png" data-portal-strip><span>keep</span><br><p data-portal-strip>x</p></body>';
+    const out = removePortalStripElements(html);
+    expect(out).not.toContain('img');
+    expect(out).not.toContain('<p');
+    expect(out).toContain('<span>keep</span>');
+    expect(out).toContain('<br>');
+  });
+
+  it('keeps malformed markup (no closing tag) rather than truncating the page', () => {
+    const html = '<body><div data-portal-strip>unclosed<span>after</span></body>';
+    expect(removePortalStripElements(html)).toBe(html);
+  });
+
+  it('removes the marked elements from the real water-sort page (site links and share button)', () => {
+    const out = removePortalStripElements(SOURCE_HTML);
+    expect(out).not.toMatch(/back-link|btn-share/);
+    expect(out).toContain('btn-sound');
+    expect(out).toContain('btn-settings');
+  });
+});
+
+describe('inlineLevelsFetch (levels.json as a module import, bead mobgame-87af068f)', () => {
+  it('replaces fetch(LEVELS_URL) with a bundled-data Response shim and nulls on absence', () => {
+    const game = [
+      "const LEVELS_URL = './levels.json';",
+      'async loadLevels() {',
+      '  const response = await fetch(LEVELS_URL);',
+      '  this.levels = await response.json();',
+      '}',
+    ].join('\n');
+    const out = inlineLevelsFetch(game);
+    expect(out).not.toBeNull();
+    expect(out.code).toContain("import __PORTAL_LEVELS__ from './levels.json';");
+    expect(out.code).not.toContain('fetch(LEVELS_URL)');
+    expect(out.code).toContain('__PORTAL_LEVELS_RESPONSE__;');
+    // The loader body is untouched: response.json() keeps working.
+    expect(out.code).toContain('this.levels = await response.json();');
+    expect(inlineLevelsFetch('const unrelated = 1;')).toBeNull();
+  });
+
+  it('replaces every occurrence (multi-fetch entry)', () => {
+    const out = inlineLevelsFetch('a = fetch(LEVELS_URL); b = fetch(LEVELS_URL);');
+    expect(out.code.match(/__PORTAL_LEVELS_RESPONSE__/g)).toHaveLength(3); // 1 def + 2 uses
+  });
+});
+
 describe('injectPortalSdk', () => {
   it('injects the crazygames SDK script as the FIRST element in <head>', () => {
     const out = injectPortalSdk(stripSiteOnlyMarkup(SOURCE_HTML), 'crazygames');
@@ -266,6 +333,10 @@ function makeMiniRoot() {
       "import adapter from '@portal/adapter';",
       "import { generateShareText } from '../../shared/share.js';",
       "globalThis.__miniProbe = { caps: adapter.capabilities, initFn: adapter.init, stubText: generateShareText() };",
+      // Same levels-loading shape as the real games: the portal build must
+      // inline this fetch into a bundled JSON import (bead mobgame-87af068f).
+      "const LEVELS_URL = './levels.json';",
+      'fetch(LEVELS_URL).then((r) => r.json()).then((d) => { globalThis.__miniLevels = d; });',
       '',
     ].join('\n'),
   );
@@ -285,7 +356,9 @@ function makeMiniRoot() {
   <link rel="stylesheet" href="../../styles/site.css">
 </head>
 <body>
+  <a href="../" class="back-link" aria-label="Back to games" data-portal-strip>Back</a>
   <div id="app"></div>
+  <button id="btn-share" aria-label="Share this puzzle" data-portal-strip>Share</button>
   <script type="module" src="main.js"></script>
   <script>
     if ('serviceWorker' in navigator) {
@@ -318,9 +391,12 @@ describe('portal build end-to-end: mini game with the crazygames adapter', () =>
     expectBundledAssetRefsLocal(html);
     expectSdkFirstInHead(html, 'crazygames');
 
-    // Site-only markup stripped.
+    // Site-only markup stripped, including data-portal-strip elements
+    // (bead mobgame-87af068f): no Back link, no share button, no attribute.
     expect(html).not.toContain('manifest.json');
     expect(html).not.toMatch(/serviceWorker|apple-mobile-web-app|og:|twitter:/);
+    expect(html).not.toContain('data-portal-strip');
+    expect(html).not.toMatch(/back-link|btn-share/);
 
     // DN-2: the crazygames adapter entered the graph, the fake one did not.
     const js = bundleJs(outDir);
@@ -330,6 +406,11 @@ describe('portal build end-to-end: mini game with the crazygames adapter', () =>
     // DN-7: share.js resolved to the stub, not the synthetic real module.
     expect(js).toContain('portal-stub:share-text');
     expect(js).not.toContain('portal-real:share-text');
+
+    // levels.json inlined as a module import: the data object is in the
+    // chunk, no levels.json fetch literal remains (bead mobgame-87af068f).
+    expect(js).toMatch(/\{levels:/);
+    expect(js).not.toContain('levels.json');
   }, 120_000);
 });
 
@@ -350,6 +431,11 @@ describe('portal-build CLI: water-sort crazygames (Phase 0 acceptance shape)', (
     expectSdkFirstInHead(html, 'crazygames');
     expect(html).not.toContain('manifest.json');
     expect(html).not.toMatch(/serviceWorker|apple-mobile-web-app|og:|twitter:/);
+    // data-portal-strip: the real Back link and share button are gone
+    // (bead mobgame-87af068f) while the source carries them.
+    expect(SOURCE_HTML).toContain('data-portal-strip');
+    expect(html).not.toContain('data-portal-strip');
+    expect(html).not.toMatch(/back-link|btn-share/);
 
     // DN-7 on the real game graph: the share stub's marker is in, the real
     // share module's platform deep-links and the recorder's muxer are out.
@@ -357,6 +443,11 @@ describe('portal-build CLI: water-sort crazygames (Phase 0 acceptance shape)', (
     expect(js).toContain('portal-stub:share-text');
     expect(js).not.toContain('tiktok://');
     expect(js).not.toContain('ArrayBufferTarget');
+    // No clipboard, no levels fetch, no share API on the real graph either.
+    expect(js).not.toMatch(/navigator\.share|clipboard\.writeText|qrcode/);
+    expect(js).not.toContain('levels.json');
+    // The inlined data is there: the first curated level id (levels.json).
+    expect(js).toContain('"ws-');
   }, 240_000);
 
   it('exits 2 with a named cause for unknown portal, unknown game, adapter-less portal', () => {
