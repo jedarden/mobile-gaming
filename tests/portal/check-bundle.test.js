@@ -74,26 +74,37 @@ describe('portal-check: one violating fixture per first-rule-set rule', () => {
     {
       rule: 'total-size',
       portal: 'none',
-      populate: (d) => writeFileSync(
-        join(d, 'assets/big.bin'),
-        Buffer.alloc(LIMITS.TOTAL_SIZE + 512 * 1024, 0x41),
-      ),
+      // mkdir before the bulk write: git cannot track the fixtures' empty
+      // assets/ dirs, so a clean checkout (git archive) must not rely on one.
+      populate: (d) => {
+        mkdirSync(join(d, 'assets'), { recursive: true });
+        writeFileSync(
+          join(d, 'assets/big.bin'),
+          Buffer.alloc(LIMITS.TOTAL_SIZE + 512 * 1024, 0x41),
+        );
+      },
     },
     {
       rule: 'initial-size',
       portal: 'none',
-      populate: (d) => writeFileSync(
-        join(d, 'assets/entry.js'),
-        `const data="${randomBytes(700 * 1024).toString('base64')}";\n`,
-      ),
+      populate: (d) => {
+        mkdirSync(join(d, 'assets'), { recursive: true });
+        writeFileSync(
+          join(d, 'assets/entry.js'),
+          `const data="${randomBytes(700 * 1024).toString('base64')}";\n`,
+        );
+      },
     },
     {
       rule: 'file-size',
       portal: 'none',
-      populate: (d) => writeFileSync(
-        join(d, 'assets/big.bin'),
-        Buffer.alloc(LIMITS.FILE_SIZE_HARD + 512 * 1024, 0),
-      ),
+      populate: (d) => {
+        mkdirSync(join(d, 'assets'), { recursive: true });
+        writeFileSync(
+          join(d, 'assets/big.bin'),
+          Buffer.alloc(LIMITS.FILE_SIZE_HARD + 512 * 1024, 0),
+        );
+      },
     },
     {
       rule: 'file-count', portal: 'none',
