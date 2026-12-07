@@ -1,7 +1,6 @@
 # Plan Review: Portal Publishing — Water Sort, Bus Jam and Parking Escape on CrazyGames and YouTube Playables
 
-**Verdict (as drafted):** NOT READY — Cap C5 (one false load-bearing claim), remedied by DN-1
-**Verdict (after `--lock all`, re-checked below):** READY
+**Verdict:** READY (after `--lock all`, re-checked below; as drafted: NOT READY — Cap C5, two false load-bearing claims, remedied by DN-1 and DN-9)
 **Plan:** `docs/plan/plan.md` @ uncommitted draft on `8f2c203` (2026-11-01) · **Type:** Integration · **Code exists:** yes (games exist; no portal code) · **Lines:** 641
 **Reviewed:** 2026-12-06 by plan-review 2.1 (owning bead `mobgame-a2385ef4`)
 

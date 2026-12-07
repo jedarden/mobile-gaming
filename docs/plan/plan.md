@@ -484,7 +484,11 @@ declarative-config commit removes it without touching lint/unit/build/e2e.
 `crazygames` adapters covering `init`, loading/gameplay lifecycle, `adBreak`, `rewarded`, and the
 `?mgTrace=1` call log (DN-4); ad policy; the ad break hook on `RetryOverlay` WIN → Next only (DN-8);
 `scripts/portal-package.js`; a first `scripts/portal-check.js` (size, file count, absolute-path,
-external-URL, SDK rules); `scripts/portal-smoke.js` driving the real SDK in `local` mode.
+external-URL, SDK rules); `scripts/portal-smoke.js` driving the real SDK in `local` mode. Because the
+Phase 0 bundle must pass the checker, Phase 0 also carries the HTML half of `portalStrip()` (PWA
+manifest link, apple/OG/twitter meta, service-worker registration), `publicDir: false` in the portal
+config (the site's `public/` holds `sw.js`, `manifest.json`, `og/`, `_headers`, `_redirects`) and the
+DN-7 share/recorder/QR stub aliases (decided in the graph review, 2026-12-06).
 **Real dependency exercised:** the real CrazyGames SDK v3 from `sdk.crazygames.com`, in its `local`
 environment on localhost (no account needed), re-runnable on demand without any portal upload.
 **Does NOT include:** stripping site UI, storage backend, rewarded UI, YouTube, analytics, CI step,
@@ -495,8 +499,10 @@ water-sort --portal crazygames` all exit 0 and the smoke JSON shows `init`, `loa
 `gameplayStart` and `requestAd('midgame')` after level 3.
 
 ### Phase 1: Water Sort CrazyGames-ready (Basic Launch submission + Full Implementation)
-**Delivers:** `portalStrip()` + `data-portal-strip` markup (back link, share button, PWA, SW, OG);
-share/recorder/QR stubs by alias (DN-7); `levels.json` inlined; level continuation (DN-1); rewarded
+**Delivers:** `data-portal-strip` markup (back link, share button) and its removal; Share button hidden
+in `RetryOverlay` and Water Sort's own `shareState()` clipboard path gated on
+`portal.capabilities.share`; `levels.json` inlined; the remaining checker rules with fixtures
+(Scenario 5, including the YouTube-only `navigator-language` fixture); level continuation (DN-1); rewarded
 offer on the STUCK/FAIL `RetryOverlay` with equal "No thanks", video icon, 3/day cap (DN-6); mute wiring (`adStarted`, `settings.muteAudio`); storage backend on the
 `data` module; `systemInfo` device detection and `user-select: none`; iOS `AudioContext.resume()` on
 gesture; keyboard bindings (DN-9), mouse/touch and iframe focus fixes for Water Sort; full checker rule set (§14);
@@ -656,6 +662,11 @@ CLI (`scripts/portal-*.js`), each accepting `--game`, `--portal` (or `--dir`) an
   `extra-script-origin`, `sdk-missing`, `sdk-foreign`, `service-worker`, `pwa-manifest`, `share-ui`,
   `qr-code`, `clipboard`, `fullscreen-button`, `levels-fetch`, and YouTube-only `page-visibility`,
   `navigator-language`, `local-storage-progress`, `web-worker` (warning), `esc-prevent-default`.
+  `external-url` counts only references that can request or navigate — HTML `src`/`href`/`srcset`,
+  CSS `url()`, and JS `fetch`/XHR/`import()`/`script.src`/`window.open`/`location` string literals —
+  never comments, license banners (Phaser carries about 1,559 license URLs) or XML namespace strings.
+  `--rules a,b` restricts a run to named rules; the site `dist/` is checked only with
+  `--rules sdk-missing,sdk-foreign`.
 - `portal-smoke` exit codes: 0 pass, 1 scenario failed, 2 environment (browser or SDK unreachable
   without `--block-sdk`). JSON: `{ calls, har, screenshots, timings, scenarios: {id: 'pass'|'fail'} }`.
 - `portal-package` writes `release/<game>-<portal>-<version>+<sha7>.zip` and prints its path.
@@ -696,3 +707,4 @@ All engineering forks are decided in the body above; these two are external comm
 |------|--------|--------|
 | 2026-12-06 | Initial draft generated from brief; repository inventory and primary-source portal research. | plan-author (mobgame-a2385ef4) |
 | 2026-12-06 | plan-review `--lock all`: locked DN-1..DN-10 (content continuation, adapter alias, build entry, smoke instrumentation, storage backend, rewarded surface, share/QR stubs, ad trigger surface, keyboard, version scheme); corrected two false claims. | plan-review (mobgame-a2385ef4) |
+| 2026-12-06 | Graph review after decomposition: HTML strip, `publicDir: false` and share stubs moved into Phase 0 so its bundle can pass the checker; `external-url` scope and `--rules` defined (§14). | plan-to-bead (mobgame-a2385ef4) |

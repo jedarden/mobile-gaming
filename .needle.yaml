@@ -1,2 +1,17 @@
 bead_cli:
   backend: bead-rs
+
+# Portal-publishing decomposition (mobgame-a2385ef4, 2026-12-06): acceptance
+# umbrellas, later-phase placeholders and human one-way steps are never fleet
+# work, and plan-to-bead is the only splitter (auto-split disabled).
+strands:
+  pluck:
+    exclude_labels:
+      - deferred
+      - human
+      - blocked
+      - escalation
+      - umbrella
+      - proposal-pending
+      - later-phase
+    split_after_failures: 0

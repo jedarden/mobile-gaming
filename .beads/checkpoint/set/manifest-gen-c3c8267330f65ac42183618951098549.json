@@ -1,0 +1,284 @@
+{
+  "attempt_outcome_count": 38,
+  "bounds": {
+    "record_inline": 65536,
+    "seg_seal": 65536,
+    "shard_merge": 24576,
+    "shard_split": 98304,
+    "shard_target": 32768
+  },
+  "created_at": "2026-12-07T02:47:52.563799305Z",
+  "event_count": 582,
+  "format": "checkpoint-set-v2",
+  "issue_count": 112,
+  "max_local_ingestion_sequence": 582,
+  "profile": "native-v1",
+  "receipt_count": 0,
+  "redaction_record_count": 0,
+  "schema_version": 1,
+  "segments": [
+    {
+      "byte_length": 65128,
+      "event_count": 161,
+      "has_oversize_records": false,
+      "origin_range": {
+        "first": [
+          "e7306292-440c-b7cd-004b-6fcfdf2db163",
+          1
+        ],
+        "last": [
+          "e7306292-440c-b7cd-004b-6fcfdf2db163",
+          161
+        ]
+      },
+      "path": "set/seg/d5324d64248909352e802c1eb01c7eef4539175aa0afcaef81a0d4cd659fae77.jsonl",
+      "sequence_range": [
+        1,
+        161
+      ],
+      "sha256": "d5324d64248909352e802c1eb01c7eef4539175aa0afcaef81a0d4cd659fae77"
+    },
+    {
+      "byte_length": 65390,
+      "event_count": 130,
+      "has_oversize_records": false,
+      "origin_range": {
+        "first": [
+          "e7306292-440c-b7cd-004b-6fcfdf2db163",
+          162
+        ],
+        "last": [
+          "e7306292-440c-b7cd-004b-6fcfdf2db163",
+          291
+        ]
+      },
+      "path": "set/seg/52caead5bbc89210cbb7fe5f18e8c1f63e73e4c30334b24b3f34a74151e39872.jsonl",
+      "sequence_range": [
+        162,
+        291
+      ],
+      "sha256": "52caead5bbc89210cbb7fe5f18e8c1f63e73e4c30334b24b3f34a74151e39872"
+    },
+    {
+      "byte_length": 65471,
+      "event_count": 126,
+      "has_oversize_records": false,
+      "origin_range": {
+        "first": [
+          "e7306292-440c-b7cd-004b-6fcfdf2db163",
+          292
+        ],
+        "last": [
+          "e7306292-440c-b7cd-004b-6fcfdf2db163",
+          417
+        ]
+      },
+      "path": "set/seg/39a67072a0e33a9124eebc6d5005299ad495355a3100053a53e942e927a7fdf7.jsonl",
+      "sequence_range": [
+        292,
+        417
+      ],
+      "sha256": "39a67072a0e33a9124eebc6d5005299ad495355a3100053a53e942e927a7fdf7"
+    },
+    {
+      "byte_length": 64527,
+      "event_count": 141,
+      "has_oversize_records": false,
+      "origin_range": {
+        "first": [
+          "e7306292-440c-b7cd-004b-6fcfdf2db163",
+          418
+        ],
+        "last": [
+          "e7306292-440c-b7cd-004b-6fcfdf2db163",
+          558
+        ]
+      },
+      "path": "set/seg/b360f9272caa33a6d58736f5d96c97b39905aed7c5cf6c631702007fda4d0cbd.jsonl",
+      "sequence_range": [
+        418,
+        558
+      ],
+      "sha256": "b360f9272caa33a6d58736f5d96c97b39905aed7c5cf6c631702007fda4d0cbd"
+    }
+  ],
+  "shards": [
+    {
+      "byte_length": 16671,
+      "class": "issue",
+      "has_oversize_records": false,
+      "path": "set/shard/774fbaef2a3629746698a48606112b58cf4879081baceba8f9912f93c32502be.jsonl",
+      "prefix": "mobgame-0",
+      "record_count": 5,
+      "sha256": "774fbaef2a3629746698a48606112b58cf4879081baceba8f9912f93c32502be"
+    },
+    {
+      "byte_length": 44468,
+      "class": "issue",
+      "has_oversize_records": false,
+      "path": "set/shard/58bd043d0dfe2c213ba424d426b59c5881f4ae3e0526811628df84fdc6883716.jsonl",
+      "prefix": "mobgame-1",
+      "record_count": 13,
+      "sha256": "58bd043d0dfe2c213ba424d426b59c5881f4ae3e0526811628df84fdc6883716"
+    },
+    {
+      "byte_length": 8777,
+      "class": "issue",
+      "has_oversize_records": false,
+      "path": "set/shard/ec11646b2669d33f81156b429eeb9166d11acaa4a6890a7dddfabfd7ad9ac0c7.jsonl",
+      "prefix": "mobgame-2",
+      "record_count": 2,
+      "sha256": "ec11646b2669d33f81156b429eeb9166d11acaa4a6890a7dddfabfd7ad9ac0c7"
+    },
+    {
+      "byte_length": 11025,
+      "class": "issue",
+      "has_oversize_records": false,
+      "path": "set/shard/62afeffbd5354e949bcae431521f4a513e9f6d6e2eee7e38505ec7d54c37778e.jsonl",
+      "prefix": "mobgame-3",
+      "record_count": 4,
+      "sha256": "62afeffbd5354e949bcae431521f4a513e9f6d6e2eee7e38505ec7d54c37778e"
+    },
+    {
+      "byte_length": 18268,
+      "class": "issue",
+      "has_oversize_records": false,
+      "path": "set/shard/151ee549df2bcbc9336adcc79046fe43d2b613c15d3d9889685b6048936b1e06.jsonl",
+      "prefix": "mobgame-4",
+      "record_count": 7,
+      "sha256": "151ee549df2bcbc9336adcc79046fe43d2b613c15d3d9889685b6048936b1e06"
+    },
+    {
+      "byte_length": 20557,
+      "class": "issue",
+      "has_oversize_records": false,
+      "path": "set/shard/18c55d2b07e9b0defa77c04384c8beae2be9349ee6ae57c079298be371705ed0.jsonl",
+      "prefix": "mobgame-5",
+      "record_count": 9,
+      "sha256": "18c55d2b07e9b0defa77c04384c8beae2be9349ee6ae57c079298be371705ed0"
+    },
+    {
+      "byte_length": 9215,
+      "class": "issue",
+      "has_oversize_records": false,
+      "path": "set/shard/7b8de6068cffa81ff723915d2f5375b462e4bba310dcfdbd212c4c4a4aa057de.jsonl",
+      "prefix": "mobgame-6",
+      "record_count": 5,
+      "sha256": "7b8de6068cffa81ff723915d2f5375b462e4bba310dcfdbd212c4c4a4aa057de"
+    },
+    {
+      "byte_length": 10442,
+      "class": "issue",
+      "has_oversize_records": false,
+      "path": "set/shard/326ccf99e4e1c7503915d6f3749840f0be3cae11e0c30989ebdabe891e53dabf.jsonl",
+      "prefix": "mobgame-7",
+      "record_count": 5,
+      "sha256": "326ccf99e4e1c7503915d6f3749840f0be3cae11e0c30989ebdabe891e53dabf"
+    },
+    {
+      "byte_length": 21072,
+      "class": "issue",
+      "has_oversize_records": false,
+      "path": "set/shard/20761a57bdef6356623fbb6e785a68401648fe2dfbdabf660d0881bece3ead12.jsonl",
+      "prefix": "mobgame-8",
+      "record_count": 6,
+      "sha256": "20761a57bdef6356623fbb6e785a68401648fe2dfbdabf660d0881bece3ead12"
+    },
+    {
+      "byte_length": 31575,
+      "class": "issue",
+      "has_oversize_records": false,
+      "path": "set/shard/16568a2370d26644680341ce3b205e0248269b8c6021ea1690d0be7d06c0b8e5.jsonl",
+      "prefix": "mobgame-9",
+      "record_count": 10,
+      "sha256": "16568a2370d26644680341ce3b205e0248269b8c6021ea1690d0be7d06c0b8e5"
+    },
+    {
+      "byte_length": 33607,
+      "class": "issue",
+      "has_oversize_records": false,
+      "path": "set/shard/ffd086420eca443ab756d4d67c47bc4ea4670dacda9f58d2da2d1812ce638867.jsonl",
+      "prefix": "mobgame-a",
+      "record_count": 9,
+      "sha256": "ffd086420eca443ab756d4d67c47bc4ea4670dacda9f58d2da2d1812ce638867"
+    },
+    {
+      "byte_length": 11717,
+      "class": "issue",
+      "has_oversize_records": false,
+      "path": "set/shard/413db067b75043ad7c427b10d05c7d6163934175f4450e24476bb9d2903280f9.jsonl",
+      "prefix": "mobgame-b",
+      "record_count": 8,
+      "sha256": "413db067b75043ad7c427b10d05c7d6163934175f4450e24476bb9d2903280f9"
+    },
+    {
+      "byte_length": 12612,
+      "class": "issue",
+      "has_oversize_records": false,
+      "path": "set/shard/18f8e2402fbe7743c34483366a5e65e20c513c6823be6af78e108d49af936639.jsonl",
+      "prefix": "mobgame-c",
+      "record_count": 8,
+      "sha256": "18f8e2402fbe7743c34483366a5e65e20c513c6823be6af78e108d49af936639"
+    },
+    {
+      "byte_length": 7434,
+      "class": "issue",
+      "has_oversize_records": false,
+      "path": "set/shard/be0e7436b69df51d1cadb569622a36145061b2bb0374018380acf2e22f4cbe69.jsonl",
+      "prefix": "mobgame-d",
+      "record_count": 5,
+      "sha256": "be0e7436b69df51d1cadb569622a36145061b2bb0374018380acf2e22f4cbe69"
+    },
+    {
+      "byte_length": 12660,
+      "class": "issue",
+      "has_oversize_records": false,
+      "path": "set/shard/4487e7024c1b36946def0b89f29d67aab7097be74da6e045c62482c4dc485737.jsonl",
+      "prefix": "mobgame-e",
+      "record_count": 6,
+      "sha256": "4487e7024c1b36946def0b89f29d67aab7097be74da6e045c62482c4dc485737"
+    },
+    {
+      "byte_length": 18371,
+      "class": "issue",
+      "has_oversize_records": false,
+      "path": "set/shard/cf3bd03ad356f75a862c82d0c856b4cd6f60e851a37190bd5a23d9336a892c24.jsonl",
+      "prefix": "mobgame-f",
+      "record_count": 10,
+      "sha256": "cf3bd03ad356f75a862c82d0c856b4cd6f60e851a37190bd5a23d9336a892c24"
+    },
+    {
+      "byte_length": 29475,
+      "class": "attempt_outcome",
+      "has_oversize_records": false,
+      "path": "set/shard/58a48a813f0d2b1614cf258d96ea2f93f2f98d9ae1e21902d0d78b519d141e0f.jsonl",
+      "prefix": "",
+      "record_count": 38,
+      "sha256": "58a48a813f0d2b1614cf258d96ea2f93f2f98d9ae1e21902d0d78b519d141e0f"
+    }
+  ],
+  "snapshot_sequence": 582,
+  "store_uuid": "e7306292-440c-b7cd-004b-6fcfdf2db163",
+  "tail": {
+    "byte_length": 9247,
+    "event_count": 24,
+    "has_oversize_records": false,
+    "origin_range": {
+      "first": [
+        "e7306292-440c-b7cd-004b-6fcfdf2db163",
+        559
+      ],
+      "last": [
+        "e7306292-440c-b7cd-004b-6fcfdf2db163",
+        582
+      ]
+    },
+    "path": "set/seg/6e427f47cc90b3332ce3530271c77ce4cd0369d4b89f8965771f2252bc53660f.jsonl",
+    "sequence_range": [
+      559,
+      582
+    ],
+    "sha256": "6e427f47cc90b3332ce3530271c77ce4cd0369d4b89f8965771f2252bc53660f"
+  },
+  "total_record_count": 732
+}
