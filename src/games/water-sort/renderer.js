@@ -541,14 +541,20 @@ export function createRenderer(canvas) {
   let sceneStarted = false;
 
   const gameConfig = {
-    type: Phaser.AUTO,
+    // Supplying an existing canvas makes Phaser a custom-renderer setup, so
+    // AUTO cannot choose a renderer there. WebGL keeps the existing visual
+    // path while ensuring the supplied, focusable canvas is the live one.
+    type: Phaser.WEBGL,
+    // Reuse the canvas supplied by the game shell. Phaser's `canvas` option
+    // belongs at the top level; putting it under `scale` silently creates a
+    // second anonymous canvas and leaves the focusable game canvas inert.
+    canvas,
     scale: {
       mode: Phaser.Scale.FIT,
       autoCenter: Phaser.Scale.CENTER_BOTH,
       width: 390,
       height: 844,
-      parent: canvas.parentElement,
-      canvas: canvas
+      parent: canvas.parentElement
     },
     backgroundColor: '#0f0f23',
     transparent: true,

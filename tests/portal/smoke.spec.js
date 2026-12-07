@@ -12,7 +12,8 @@ const boot = [
 describe('portal smoke contract', () => {
   it('parses the supported runner modes', () => {
     assert.deepEqual(parseArgs(['--game', 'water-sort', '--portal', 'crazygames', '--block-sdk', '--json']),
-      { game: 'water-sort', portal: 'crazygames', adapter: null, blockSdk: true, json: true });
+      { game: 'water-sort', portal: 'crazygames', adapter: null, blockSdk: true, json: true, screenshots: false });
+    assert.equal(parseArgs(['--game', 'water-sort', '--portal', 'crazygames', '--screenshots']).screenshots, true);
     assert.throws(() => parseArgs(['--game', '../other', '--portal', 'crazygames']));
     assert.throws(() => parseArgs(['--game', 'water-sort', '--portal', 'crazygames', '--adapter', 'fake', '--block-sdk']));
   });

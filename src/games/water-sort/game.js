@@ -330,7 +330,12 @@ class WaterSortGame {
    */
   setupEventListeners() {
     // Keyboard
-    document.addEventListener('keydown', this.handleKeyDown);
+    window.addEventListener('keydown', this.handleKeyDown);
+
+    // A canvas is not keyboard-focusable by default. Keep the first pointer
+    // interaction as the focus hand-off so desktop keyboard play works after
+    // a mouse click without stealing focus from the surrounding portal UI.
+    this.canvas.addEventListener('pointerdown', () => this.canvas.focus(), { once: true });
 
     // Resize
     window.addEventListener('resize', this.handleResize);
@@ -891,20 +896,44 @@ class WaterSortGame {
   handleKeyDown(e) {
     if (this.animating || !this.state || this.state.status === 'won' || this.state.status === 'stuck') return;
 
-    switch (e.key) {
+    const key = typeof e.key === 'string' ? e.key.toLowerCase() : '';
+    const tubeIndex = key === '0' ? 9 : /^[1-9]$/.test(key) ? Number(key) - 1 : -1;
+
+    if (tubeIndex >= 0) {
+      if (tubeIndex < this.state.tubes.length && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        this.handleTubeTap(tubeIndex);
+      }
+      return;
+    }
+
+    switch (key) {
       case 'z':
         if (e.ctrlKey || e.metaKey) {
           e.preventDefault();
           this.undo();
         }
         break;
+      case 'u':
+        if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+          e.preventDefault();
+          this.undo();
+        }
+        break;
       case 'r':
-        if (e.ctrlKey || e.metaKey) {
+        if (!e.ctrlKey && !e.metaKey && !e.altKey) {
           e.preventDefault();
           this.restartLevel();
         }
         break;
-      case 'Escape':
+      case 'h':
+        if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+          e.preventDefault();
+          if (this.hintSession) this.hintSession.showHint();
+          this.updateHintButton();
+        }
+        break;
+      case 'escape':
         this.selectedTube = null;
         if (this.state) this.state.selectedTube = null;
         this.render();

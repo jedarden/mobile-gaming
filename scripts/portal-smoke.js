@@ -11,6 +11,18 @@ import { createPortalConfig } from '../vite.portal.config.js';
 import { solve } from '../tests/solvers/water-sort-solver.js';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
+export const CRAZYGAMES_SCREENSHOT_VIEWPORTS = [
+  { width: 907, height: 510 },
+  { width: 1216, height: 684 },
+  { width: 1077, height: 606 },
+  { width: 821, height: 462 },
+  { width: 1366, height: 768 },
+  { width: 1920, height: 1080 },
+  { width: 1536, height: 864 },
+  { width: 1280, height: 720 },
+  { width: 800, height: 450 },
+  { width: 1080, height: 607 },
+];
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8',
@@ -20,13 +32,14 @@ const MIME = {
 };
 
 export function parseArgs(argv) {
-  const args = { game: null, portal: null, adapter: null, blockSdk: false, json: false };
+  const args = { game: null, portal: null, adapter: null, blockSdk: false, json: false, screenshots: false };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === '--game' || arg === '--portal' || arg === '--adapter') {
       args[arg.slice(2)] = argv[++i];
     } else if (arg === '--block-sdk') args.blockSdk = true;
     else if (arg === '--json') args.json = true;
+    else if (arg === '--screenshots') args.screenshots = true;
     else throw new Error(`unknown argument: ${arg}`);
   }
   if (!args.game || !args.portal) throw new Error('--game and --portal are required');
@@ -38,6 +51,48 @@ export function parseArgs(argv) {
     throw new Error('--block-sdk requires the real crazygames adapter');
   }
   return args;
+}
+
+async function inspectViewport(page) {
+  return page.evaluate(() => {
+    const root = document.querySelector('.game-container');
+    if (!root) return { scrollbars: ['.game-container is missing'], clipped: [], canvasIssues: [] };
+
+    const candidates = [root, ...root.querySelectorAll('*')];
+    const clipped = candidates.flatMap((element) => {
+      // The level strip deliberately scrolls its dots horizontally. Its
+      // scrollable contents may extend beyond the strip, but the strip itself
+      // must remain inside the iframe.
+      if (element !== root && element.closest('.mg-level-nav')) return [];
+      const style = globalThis.getComputedStyle(element);
+      if (style.display === 'none' || style.visibility === 'hidden' || element.getAttribute('aria-hidden') === 'true') {
+        return [];
+      }
+      const rect = element.getBoundingClientRect();
+      if (!rect.width && !rect.height) return [];
+      const outside = rect.left < -1 || rect.top < -1 || rect.right > globalThis.innerWidth + 1 || rect.bottom > globalThis.innerHeight + 1;
+      return outside ? [{ selector: element.id ? `#${element.id}` : `.${element.className || element.tagName.toLowerCase()}`, rect: {
+        left: Math.round(rect.left * 100) / 100,
+        top: Math.round(rect.top * 100) / 100,
+        right: Math.round(rect.right * 100) / 100,
+        bottom: Math.round(rect.bottom * 100) / 100,
+      } }] : [];
+    });
+
+    const scrollbars = [];
+    if (document.documentElement.scrollWidth > document.documentElement.clientWidth + 1 ||
+        document.body.scrollWidth > document.body.clientWidth + 1) scrollbars.push('horizontal');
+    if (document.documentElement.scrollHeight > document.documentElement.clientHeight + 1 ||
+        document.body.scrollHeight > document.body.clientHeight + 1) scrollbars.push('vertical');
+    const canvases = [...document.querySelectorAll('canvas')];
+    const canvasIssues = [];
+    if (canvases.length !== 1) canvasIssues.push(`expected one canvas, found ${canvases.length}`);
+    const gameCanvas = document.querySelector('#game-canvas');
+    if (!gameCanvas || gameCanvas.width <= 0 || gameCanvas.height <= 0) {
+      canvasIssues.push('#game-canvas is not a live canvas');
+    }
+    return { scrollbars, clipped, canvasIssues };
+  });
 }
 
 function staticServer(root) {
@@ -143,6 +198,8 @@ async function run(args) {
   let error = null;
   let callLog = [];
   let levelResults = [];
+  const screenshots = [];
+  const viewportChecks = [];
   let sdkEnvironment = null;
   let navigationStarted = 0;
   try {
@@ -173,6 +230,31 @@ async function run(args) {
     }
     await page.waitForFunction(() => window.__wsGame?.state?.status === 'playing', null, { timeout: 15_000 });
     timings.bootMs = Date.now() - started;
+    if (args.screenshots) {
+      const screenshotDir = join(ROOT, 'test-results', 'portal-smoke', `${args.game}-${args.portal}`);
+      mkdirSync(screenshotDir, { recursive: true });
+      const originalViewport = page.viewportSize();
+      const viewportProblems = [];
+      for (const viewport of CRAZYGAMES_SCREENSHOT_VIEWPORTS) {
+        await page.setViewportSize(viewport);
+        await page.waitForTimeout(100);
+        const check = await inspectViewport(page);
+        const screenshotPath = join(screenshotDir, `${viewport.width}x${viewport.height}.png`);
+        await page.screenshot({ path: screenshotPath });
+        const result = { ...viewport, ...check, path: relative(ROOT, screenshotPath) };
+        screenshots.push(result);
+        viewportChecks.push(result);
+        if (check.scrollbars.length || check.clipped.length || check.canvasIssues.length) {
+          viewportProblems.push(`${viewport.width}x${viewport.height}: ${[
+            ...check.scrollbars.map((kind) => `${kind} scrollbar`),
+            ...check.clipped.map(({ selector, rect }) => `${selector} clipped (${JSON.stringify(rect)})`),
+            ...check.canvasIssues,
+          ].join(', ')}`);
+        }
+      }
+      if (originalViewport) await page.setViewportSize(originalViewport);
+      if (viewportProblems.length) throw new Error(`viewport fit failed: ${viewportProblems.join('; ')}`);
+    }
     if (args.portal === 'crazygames' && !args.adapter && !args.blockSdk) {
       if (sdkResponse !== 200) {
         exit = 2;
@@ -231,7 +313,7 @@ async function run(args) {
   }
   return { exit, error, bundle: relative(ROOT, bundle), artifactDir, harPath,
     harHosts: hosts, sdkResponse, sdkEnvironment, callLog, levelResults,
-    console: consoleOutput, requestFailures, timings };
+    screenshots, viewportChecks, console: consoleOutput, requestFailures, timings };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
@@ -245,6 +327,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       console.log(`portal-smoke: ${result.exit === 0 ? 'PASS' : 'FAIL'} ${args.game}/${args.portal}`);
       if (result.error) console.error(`portal-smoke: ${result.error}`);
       if (result.harPath) console.log(`HAR: ${result.harPath}`);
+      if (result.screenshots?.length) {
+        console.log(`screenshots: ${result.screenshots.map(({ path }) => path).join(', ')}`);
+      }
       if (result.callLog) console.log(`calls: ${result.callLog.map(({ method }) => method).join(' → ')}`);
     }
     process.exitCode = result.exit;
