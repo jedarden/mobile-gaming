@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Portal bundle checker — first rule set (plan §12/§14, bead mobgame-436d178b).
+// Portal bundle checker — first rule set (plan §12/§14, beads mobgame-436d178b
+// and mobgame-448e4329).
 //
 // Usage:
 //   node scripts/portal-check.js --game <g> --portal <p> [--json] [--rules a,b]
@@ -9,7 +10,8 @@
 // at release/<portal>/<game> (or the explicit --dir). Without --game the run
 // targets a multi-game site build, where per-bundle budgets do not apply, so
 // only the SDK rules run (plan §14: "the site dist/ is checked only with
-// --rules sdk-missing,sdk-foreign").
+// --rules sdk-missing,sdk-foreign"). --rules restricts any run to the named
+// rules.
 //
 // Exit codes: 0 pass · 1 rule violation · 2 usage error or build missing.
 // Findings never print file contents — only rule, path and a short reason.
@@ -24,7 +26,7 @@ import {
   classifySdkRef,
   extractCssRefs,
   extractHtmlRefs,
-  extractJsStrings,
+  extractJsRefs,
   fmtKB,
   fmtMB,
   gzipSize,
@@ -68,7 +70,9 @@ function usageError(message) {
 // --- scan -------------------------------------------------------------------
 
 // Read every scanned-text file once. Returns { texts, refs } where refs maps
-// path -> [{ attr, value }].
+// path -> [{ attr, value }]. JS contributes only literals in positions that
+// can request or navigate (plan §14); HTML/CSS contribute their ref
+// attributes / url()+@import targets, comments stripped.
 function scanBundle(dir, files) {
   const texts = new Map();
   const refs = new Map();
@@ -81,7 +85,7 @@ function scanBundle(dir, files) {
     texts.set(f.path, content);
     if (ext === 'css') refs.set(f.path, extractCssRefs(content));
     else if (ext === 'html' || ext === 'htm') refs.set(f.path, extractHtmlRefs(content));
-    else refs.set(f.path, extractJsStrings(content).map((v) => ({ attr: 'str', value: v })));
+    else refs.set(f.path, extractJsRefs(content).map((v) => ({ attr: 'str', value: v })));
   }
   return { texts, refs };
 }
@@ -153,8 +157,10 @@ const RULES = {
   },
 
   // http(s)/protocol-relative references outside the bundle's allowed SDK
-  // origin. Comments and license banners never reach here (string-aware
-  // scanner); XML namespaces are identifiers, not fetches.
+  // origin. Only request/navigate-capable positions reach here (plan §14):
+  // HTML src/href/srcset, CSS url()+@import, JS fetch/XHR .open/import()/
+  // script.src/window.open/location. Comments and license banners never do
+  // (string-aware scanner); XML namespaces are identifiers, not fetches.
   'external-url': (ctx) => {
     const out = [];
     const allowedOrigin = ctx.allowedSdkOrigin;

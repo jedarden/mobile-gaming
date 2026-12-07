@@ -1,0 +1,6 @@
+/* External-url fixture styles: a url() target can request, so it must
+   trigger external-url (plan §14). */
+@font-face {
+  font-family: 'FixtureFont';
+  src: url(https://example.com/font.woff2) format('woff2');
+}

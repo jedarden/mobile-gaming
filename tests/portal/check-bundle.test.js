@@ -26,6 +26,9 @@ import { randomBytes } from 'node:crypto';
 import {
   CHECKER_VERSION,
   LIMITS,
+  extractCssRefs,
+  extractHtmlRefs,
+  extractJsRefs,
   parseGamesJson,
   resolveVersionFromGamesJson,
 } from '../../scripts/portal-lib.js';
@@ -195,6 +198,132 @@ describe('portal-check: clean fixture', () => {
     const warn = out.findings.filter((f) => f.rule === 'file-size');
     expect(warn).toHaveLength(1);
     expect(warn[0].severity).toBe('warning');
+  });
+});
+
+// --- external-url scope: request-only references (plan §14, bead 448e4329) ---
+
+describe('portal-check: external-url scope is request-only', () => {
+  // tests/portal/fixtures/external-url-inert carries every inert shape the
+  // plan calls out — license banner URLs, XML namespaces, display-data
+  // strings, commented-out markup — and must find nothing.
+  it('inert fixture: license banner, xmlns strings and data strings do NOT trigger', () => {
+    const dir = materialize('external-url-inert');
+    const r = runCheck(dir, { rules: 'external-url' });
+    expect(r.status).toBe(0);
+    const out = parseJsonLine(r.stdout);
+    expect(out.pass).toBe(true);
+    expect(out.findings).toEqual([]);
+    // Neither the banner URL nor the fixture canary may surface anywhere.
+    expect(`${r.stdout}${r.stderr}`).not.toContain('opensource.org');
+    expect(`${r.stdout}${r.stderr}`).not.toContain('CANARY-INERT-EXTERNAL-URL');
+  });
+
+  it('inert fixture passes the full bundle rule set too', () => {
+    const dir = materialize('external-url-inert');
+    const r = runCheck(dir, { portal: 'none' }); // --game: all eight rules
+    expect(r.status).toBe(0);
+    expect(parseJsonLine(r.stdout).findings).toEqual([]);
+  });
+
+  // tests/portal/fixtures/external-url carries the request-capable shapes:
+  // fetch(), <a href>, script src (incl. protocol-relative) and CSS url().
+  it('request-capable literals DO trigger: fetch(), <a href>, script src, CSS url()', () => {
+    const dir = materialize('external-url');
+    const r = runCheck(dir, { rules: 'external-url' });
+    expect(r.status).toBe(1);
+    const out = parseJsonLine(r.stdout);
+    const details = out.findings
+      .filter((f) => f.rule === 'external-url')
+      .map((f) => f.detail)
+      .join('\n');
+    expect(details).toContain('https://example.com/beacon'); // fetch('…')
+    expect(details).toContain('https://example.com/leave'); // <a href>
+    expect(details).toContain('https://example.com/ads.js'); // script src
+    expect(details).toContain('//cdn.example/lib.js'); // protocol-relative src
+    expect(details).toContain('https://example.com/font.woff2'); // CSS url()
+  });
+
+  it('findings never print file contents even for request-capable refs', () => {
+    const dir = materialize('external-url');
+    const r = runCheck(dir, { rules: 'external-url', json: false });
+    expect(r.status).toBe(1);
+    // details carry rule, path and the offending URL — not source text.
+    expect(r.stdout).not.toContain('fixture =');
+    expect(r.stdout).not.toContain('font-family');
+  });
+});
+
+describe('portal-check: --rules restricts a run to named rules', () => {
+  // The external-url fixture violates absolute-path as well (the
+  // protocol-relative //cdn.example/lib.js). A restricted run must report
+  // only the named rule; the SDK pair must ignore the other violations
+  // entirely — the shape of the site dist/ gate (plan §14).
+  it('--rules external-url reports only external-url findings', () => {
+    const dir = materialize('external-url');
+    const r = runCheck(dir, { rules: 'external-url' });
+    expect(r.status).toBe(1);
+    const rules = parseJsonLine(r.stdout).findings.map((f) => f.rule);
+    expect(rules.length).toBeGreaterThan(0);
+    expect([...new Set(rules)]).toEqual(['external-url']);
+  });
+
+  it('--rules sdk-missing,sdk-foreign passes a bundle that violates other rules', () => {
+    const dir = materialize('external-url');
+    const r = runCheck(dir, { portal: 'none', game: null, rules: 'sdk-missing,sdk-foreign' });
+    expect(r.status).toBe(0);
+    const out = parseJsonLine(r.stdout);
+    expect(out.pass).toBe(true);
+    expect(out.findings).toEqual([]);
+  });
+});
+
+// --- portal-lib: request-only extraction contracts (plan §14) -----------------
+
+describe('portal-lib: extractJsRefs keeps only request/navigate positions', () => {
+  it('keeps fetch, XHR open (2nd arg), import(), .src, window.open, location', () => {
+    expect(extractJsRefs(`fetch('https://x/f');`)).toEqual(['https://x/f']);
+    // 'GET' sits in the same argument list, so it is kept too; the external
+    // filter applies downstream, not here.
+    expect(extractJsRefs(`xhr.open('GET', 'https://x/o');`)).toEqual(['GET', 'https://x/o']);
+    expect(extractJsRefs(`import('https://x/i');`)).toEqual(['https://x/i']);
+    expect(extractJsRefs(`const s=document.createElement('script');s.src='https://x/s';`))
+      .toEqual(['https://x/s']);
+    expect(extractJsRefs(`window.open('https://x/w');`)).toEqual(['https://x/w']);
+    expect(extractJsRefs(`location.href='https://x/h';`)).toEqual(['https://x/h']);
+    expect(extractJsRefs(`location.replace('https://x/r');`)).toEqual(['https://x/r']);
+    expect(extractJsRefs(`window.location='https://x/l';`)).toEqual(['https://x/l']);
+  });
+
+  it('drops comments, license banners, xmlns and data positions', () => {
+    const src = [
+      `/*! banner | license https://opensource.org/licenses/MIT */`,
+      `// line comment https://opensource.org/licenses/MIT`,
+      `document.createElementNS('http://www.w3.org/2000/svg', 'svg');`,
+      `const docs = 'https://example.com/display-only';`,
+      `return 'https://example.com/returned';`,
+      `const map = { url: 'https://example.com/in-object' };`,
+      `const arr = ['https://example.com/in-array'];`,
+    ].join('\n');
+    expect(extractJsRefs(src)).toEqual([]);
+  });
+
+  it('extractHtmlRefs ignores commented-out markup', () => {
+    expect(extractHtmlRefs('<!-- <a href="https://x/dead">d</a> --><a href="https://x/live">l</a>'))
+      .toEqual([{ attr: 'href', value: 'https://x/live' }]);
+  });
+
+  it('extractCssRefs keeps url() and @import, drops content strings', () => {
+    const css = [
+      `@import url("https://x/a.css");`,
+      `@import "https://x/b.css";`,
+      `.a { content: "https://x/note"; background: url(https://x/c.png); }`,
+    ].join('\n');
+    expect(extractCssRefs(css)).toEqual([
+      { attr: 'url', value: 'https://x/a.css' },
+      { attr: 'url', value: 'https://x/c.png' },
+      { attr: 'import', value: 'https://x/b.css' },
+    ]);
   });
 });
 

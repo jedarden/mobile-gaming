@@ -1,0 +1,6 @@
+/* Inert fixture styles. A quoted string in content: is display data and
+   must not count as an external reference (plan §14: CSS counts url() and
+   @import). The license URL in this comment must likewise never surface:
+   https://opensource.org/licenses/MIT */
+#game::after { content: "https://example.com/footer-note"; }
+#game { color: #123456; }

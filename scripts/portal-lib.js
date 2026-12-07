@@ -118,6 +118,12 @@ export function stripBlockComments(src) {
 // comments and license banners (e.g. Phaser's ~1,559 URLs) never become
 // findings. Regex literals are detected with the standard operator heuristic;
 // a mis-detected division only risks a harmless false negative.
+//
+// Each literal also carries its *position context*: the trailing code token
+// before the quote — the callee when the literal sits in an argument list
+// (`fetch(`, `xhr.open(`), the assignment target when it follows `=`
+// (`.src =`, `location.href =`). Plan §14 scopes external-url to literals
+// that can request or navigate; extractJsRefs keeps only those.
 
 const REGEX_PRECEDERS = new Set([
   '(', ',', '=', ':', '[', '!', '&', '|', '?', '{', '}',
@@ -132,9 +138,10 @@ function regexAllowedAfter(ch, word) {
   return ['return', 'typeof', 'case', 'in', 'of', 'instanceof', 'new', 'delete', 'void', 'do', 'else', 'yield', 'await'].includes(word);
 }
 
-// Collect string values; template-literal static parts are collected too;
+// Collect string literals as { value, ctx }; template-literal static parts
+// are collected too (their ctx is the position of the opening backtick);
 // `${...}` substitutions are scanned recursively.
-export function extractJsStrings(src, depth = 0) {
+export function scanJsLiterals(src, depth = 0) {
   const strings = [];
   const n = src.length;
   let i = 0;
@@ -149,7 +156,7 @@ export function extractJsStrings(src, depth = 0) {
       if (c === '\\') { top.buf += src.slice(i, i + 2); i += 2; continue; }
       if (c === '`') {
         templateStack.pop();
-        strings.push(top.buf);
+        strings.push({ value: top.buf, ctx: jsRequestContext(src, top.start) });
         lastCh = 's';
         lastWord = '';
         i += 1;
@@ -159,7 +166,7 @@ export function extractJsStrings(src, depth = 0) {
         const end = findSubstitutionEnd(src, i + 2, n, 0);
         if (end > i + 2) {
           const inner = src.slice(i + 2, end - 1);
-          if (depth < 8) strings.push(...extractJsStrings(inner, depth + 1));
+          if (depth < 8) strings.push(...scanJsLiterals(inner, depth + 1));
         }
         i = Math.min(end, n);
         lastCh = 's';
@@ -181,6 +188,7 @@ export function extractJsStrings(src, depth = 0) {
       continue;
     }
     if (c === "'" || c === '"') {
+      const quoteStart = i;
       let buf = '';
       i += 1;
       while (i < n) {
@@ -189,13 +197,13 @@ export function extractJsStrings(src, depth = 0) {
         buf += src[i];
         i += 1;
       }
-      strings.push(buf);
+      strings.push({ value: buf, ctx: jsRequestContext(src, quoteStart) });
       lastCh = 's';
       lastWord = '';
       continue;
     }
     if (c === '`') {
-      templateStack.push({ buf: '' });
+      templateStack.push({ buf: '', start: i });
       i += 1;
       continue;
     }
@@ -232,6 +240,74 @@ export function extractJsStrings(src, depth = 0) {
     i += 1;
   }
   return strings;
+}
+
+// All string-literal values, position-agnostic (data strings included).
+export function extractJsStrings(src) {
+  return scanJsLiterals(src).map((s) => s.value);
+}
+
+// Trailing code token before the literal opening at src[quoteStart]: the
+// callee name when the literal sits in an argument list (after `(` or `,`,
+// stepping back over balanced groups and sibling arguments, so the second
+// argument of open('GET', url) still resolves to open), the assignment
+// target when it follows `=`. Any other position — operand, object value,
+// array element — yields '', i.e. data, not a request.
+export function jsRequestContext(src, quoteStart) {
+  let i = quoteStart - 1;
+  const skipSpace = () => {
+    while (i >= 0 && /\s/.test(src[i])) i -= 1;
+  };
+  skipSpace();
+  if (i < 0) return '';
+  const c = src[i];
+  if (c === '=') {
+    i -= 1;
+    skipSpace();
+  } else if (c === ',' || c === '(') {
+    let depth = 0;
+    while (i >= 0) {
+      const ch = src[i];
+      if (ch === ')' || ch === ']') depth += 1;
+      else if (ch === '(' || ch === '[') {
+        if (depth === 0) { i -= 1; break; }
+        depth -= 1;
+      }
+      i -= 1;
+    }
+    skipSpace();
+  } else {
+    return '';
+  }
+  let end = i + 1;
+  while (i >= 0 && /[A-Za-z0-9_$.]/.test(src[i])) i -= 1;
+  return src.slice(i + 1, end);
+}
+
+// plan §14: a JS literal counts for external-url only where it can request
+// or navigate — fetch / XHR (.open) / dynamic import() / script.src /
+// window.open / location (href, replace, assign, plain assignment). Callers
+// keep their names through minification, so the trailing token survives.
+const REQUEST_CONTEXT_RES = [
+  /(?:^|[^A-Za-z0-9_$])fetch$/,
+  /(?:^|[^A-Za-z0-9_$])open$/,
+  /(?:^|[^A-Za-z0-9_$])import$/,
+  /(?:^|\.)src$/,
+  /(?:^|\.)href$/,
+  /(?:^|[^A-Za-z0-9_$])location$/,
+  /(?:^|[^A-Za-z0-9_$])location\.replace$/,
+  /(?:^|[^A-Za-z0-9_$])location\.assign$/,
+];
+
+export function isRequestContext(ctx) {
+  return REQUEST_CONTEXT_RES.some((re) => re.test(ctx));
+}
+
+// String literals from JS source whose position can request or navigate.
+export function extractJsRefs(src) {
+  return scanJsLiterals(src)
+    .filter((s) => isRequestContext(s.ctx))
+    .map((s) => s.value);
 }
 
 // Index just past the `}` closing a template substitution, skipping strings,
@@ -293,12 +369,15 @@ function findTemplateEnd(src, i, n) {
 
 const HTML_REF_RE = /\s(src|href|srcset)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/gi;
 
-// HTML src/href/srcset attribute values as [{ attr, value }].
+// HTML src/href/srcset attribute values as [{ attr, value }]. Comments are
+// stripped first — a commented-out link cannot navigate (plan §14: never
+// comments).
 export function extractHtmlRefs(html) {
+  const cleaned = html.replace(/<!--[\s\S]*?-->/g, '');
   const out = [];
   HTML_REF_RE.lastIndex = 0;
   let m;
-  while ((m = HTML_REF_RE.exec(html)) !== null) {
+  while ((m = HTML_REF_RE.exec(cleaned)) !== null) {
     const value = m[2] ?? m[3] ?? m[4] ?? '';
     if (value !== '') out.push({ attr: m[1].toLowerCase(), value });
   }
@@ -479,19 +558,24 @@ export function fmtMB(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-// CSS references (after comment stripping): url() targets and absolute
-// http(s)/protocol-relative quoted strings.
+// CSS references that can request (after comment stripping): url() targets
+// and @import targets (plan §14). Quoted strings elsewhere — content:,
+// font names — are display data, not requests. A target is reported once
+// even when @import url() matches both patterns.
 export function extractCssRefs(css) {
   const cleaned = stripBlockComments(css);
   const out = [];
+  const seen = new Set();
+  const push = (attr, v) => {
+    const value = (v ?? '').trim();
+    if (value === '' || seen.has(value)) return;
+    seen.add(value);
+    out.push({ attr, value });
+  };
   const urlRe = /url\(\s*(['"]?)([^'")]+)\1\s*\)/gi;
   let m;
-  while ((m = urlRe.exec(cleaned)) !== null) {
-    const v = m[2].trim();
-    if (v !== '') out.push({ attr: 'url', value: v });
-  }
-  for (const s of extractJsStrings(cleaned)) {
-    if (isExternalRef(s)) out.push({ attr: 'str', value: s });
-  }
+  while ((m = urlRe.exec(cleaned)) !== null) push('url', m[2]);
+  const importRe = /@import\s+(?:url\(\s*(['"]?)([^'")]+)\1\s*\)|(['"])([^'"]+)\3)/gi;
+  while ((m = importRe.exec(cleaned)) !== null) push('import', m[2] ?? m[4]);
   return out;
 }
