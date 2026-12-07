@@ -685,6 +685,10 @@ class WaterSortGame {
 
     if (this.isDailyMode) {
       completeDailyChallenge(GAME_ID);
+      // The finished daily challenge is the one happyTime moment in this game
+      // (bead correction on DN-8/§6.5; plan §9/§14) — regular level wins use
+      // the WIN → Next ad break instead.
+      portal.happyTime();
     }
 
     await this.saveProgress();

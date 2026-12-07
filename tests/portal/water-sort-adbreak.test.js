@@ -105,6 +105,17 @@ vi.mock('../../src/shared/level-nav.js', () => ({
   resetLevelProgress: () => {},
   cleanupAll: () => {},
 }));
+// Daily mode generates its level through the real generator; bind it to the
+// same one-pour fixture so the daily win drives the identical tap chain.
+vi.mock('../../src/games/water-sort/generator.js', () => ({
+  generateLevel: () => ({
+    id: 'ws-adbreak-daily',
+    difficulty: 0.5,
+    optimal: 1,
+    tubes: [['red'], ['red', 'red', 'red'], []],
+    maxSegments: 4,
+  }),
+}));
 vi.mock('../../src/games/water-sort/renderer.js', () => ({
   createRenderer: () => ({
     setReducedMotion: () => {},
@@ -283,6 +294,10 @@ beforeEach(() => {
   vi.stubGlobal('document', domWindow.document);
   vi.stubGlobal('Event', domWindow.Event);
 
+  // Non-daily URL by default; the daily test pushes ?daily=true onto the
+  // shared jsdom window and this reset keeps the mode from leaking.
+  domWindow.history.pushState({}, '', '/games/water-sort/');
+
   installDom();
   vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => LEVELS })));
 });
@@ -334,6 +349,8 @@ describe('water-sort portal ad break (DN-8)', () => {
     expect(h.adapter.requestAd).toHaveBeenCalledWith('midgame', expect.any(Object));
     // Gameplay resumes on the reloaded level.
     expect(h.adapter.gameplayStart).toHaveBeenCalledTimes(4);
+    // Regular level wins are never a happyTime moment (daily only).
+    expect(h.adapter.happyTime).not.toHaveBeenCalled();
   });
 
   it('never reaches the adapter from HUD navigation (DN-8)', async () => {
@@ -457,5 +474,26 @@ describe('water-sort portal ad break (DN-8)', () => {
     expect(game.state.status).toBe('playing');
     const gameplayCalls = h.sdkCalls.filter((c) => c === 'gameplayStart' || c === 'gameplayStop');
     expect(gameplayCalls[gameplayCalls.length - 1]).toBe('gameplayStart');
+  });
+
+  it('fires happyTime exactly once for a completed daily challenge and never for regular wins', async () => {
+    domWindow.history.pushState({}, '', '/games/water-sort/?daily=true');
+    document.dispatchEvent(new Event('DOMContentLoaded'));
+    await vi.waitFor(() => {
+      expect(window.__wsGame).toBeDefined();
+      expect(window.__wsGame.isDailyMode).toBe(true);
+      expect(window.__wsGame.state?.status).toBe('playing');
+    });
+    const game = window.__wsGame;
+
+    expect(h.adapter.happyTime).not.toHaveBeenCalled();
+    await winCurrentLevel(game);
+    // Completing the daily challenge is the one happyTime moment (§6.5).
+    expect(h.adapter.happyTime).toHaveBeenCalledTimes(1);
+
+    // The daily WIN overlay's Next advances no level and is not an ad break.
+    await pressNext(game);
+    expect(h.adapter.requestAd).not.toHaveBeenCalled();
+    expect(h.adapter.happyTime).toHaveBeenCalledTimes(1);
   });
 });
