@@ -26,24 +26,28 @@ Bundle size budget enforced by CI: 3,000KB total generated JavaScript
 (including Phaser and Three.js vendor chunks), with a 500KB gzipped initial
 JavaScript budget per game. CSS remains limited to 100KB.
 
-## CI — Argo Workflows on iad-ci only. GitHub Actions are disabled.
+## CI — Argo Workflows on ardenone-cluster (`ci` namespace) only. GitHub Actions are disabled.
 
 **GitHub Actions are disabled across all repos in this environment. Never re-enable them, never add new workflows, never propose them.**
 
 At the start of every work iteration, delete any `.github/workflows/` files and commit the deletion before doing anything else:
 ```bash
 rm -f .github/workflows/*.yml .github/workflows/*.yaml
-git add -A && git commit -m "ci: remove GitHub Actions (Argo Workflows on iad-ci only)"
+git add .github/workflows && git commit .github/workflows -m "ci: remove GitHub Actions (Argo Workflows only)"
 ```
 
 There is a legacy `ci.yml` workflow file that is inert but must not be revived or used as a template.
 
-All CI runs on Argo Workflows in the `iad-ci` cluster:
+**CI moved off iad-ci (2026-12-07).** iad-ci is retired (unschedulable since 2026-11-30, hard stop 2026-12-08 17:00 CT); nothing should depend on it. CI runs on Argo Workflows on **ardenone-cluster, namespace `ci`**: shared templates vendored under `declarative-config/k8s/ardenone-cluster/ci/` (upstream `argo-ci-templates`), triggers in `declarative-config/k8s/ardenone-cluster/argo-events/ci-generic-sensor.yml`, Forgejo push webhook to `https://webhooks-ardenone-cluster.ardenone.com/ci-push`; read-only status: `kubectl --server=http://traefik-ardenone-cluster:8001 -n ci get workflows`. Porting recipe: `declarative-config/docs/spot-exit/ci-skeleton.md`. The Pages deploy for this repo uses the shared `website-build` (move-list row 21, NEEDS-PORT until a fresh Cloudflare Pages credential is issued for the website child; its site entry in `ci/website-sites-configmap.yml` runs the unit and level tests before the build). The separate `mobile-gaming-ci` template is move-list row 60 (dormant manual, not ported unless the owner asks). Both are tracked by `declarat-33d4f455`. iad-ci names below describe the retired path, kept as the behaviour the port must preserve.
+
+On the retired iad-ci cluster, CI ran:
 
 - **WorkflowTemplate:** `mobile-gaming-ci` — lives in `jedarden/declarative-config → k8s/iad-ci/argo-workflows/mobile-gaming-ci-workflowtemplate.yml`
 - Steps: lint (console.log + scaffold validation) → unit tests + build (parallel) → E2E
 
-To trigger a CI run manually:
+Agents have no write path to submit runs on ardenone-cluster; watch read-only with
+`kubectl --server=http://traefik-ardenone-cluster:8001 -n ci get workflows`. The retired iad-ci manual
+trigger, reference only (do not run):
 ```bash
 kubectl --kubeconfig=/home/coding/.kube/iad-ci.kubeconfig create -f - <<YAML
 apiVersion: argoproj.io/v1alpha1

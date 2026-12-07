@@ -129,7 +129,7 @@ mobile-gaming/
   - **Local full validation** is `npm run test:levels` (100 per tier).
   - **CI runs `npm run test:levels -- --count 5`** — the `unit` step of the
     `mobile-gaming-ci` Argo WorkflowTemplate (in `declarative-config`,
-    `k8s/iad-ci/argo-workflows/`) — because generating 100 per tier exceeded
+    `k8s/iad-ci/argo-workflows/`, retired with iad-ci; move-list row 60) — because generating 100 per tier exceeded
     that step's 600s deadline. Tier coverage (the set of game × difficulty
     combinations checked) is identical at either count; only samples per tier
     shrink, so a rare per-tier generation failure can pass CI but fail the
@@ -148,7 +148,7 @@ mobile-gaming/
 **Production URL:** https://mobile-gaming.pages.dev
 
 - **Platform:** Cloudflare Pages
-- **CI/CD:** Argo Workflows on `iad-ci` cluster
+- **CI/CD:** Argo Workflows on ardenone-cluster, namespace `ci` (iad-ci retired; the Pages deploy is move-list row 21, NEEDS-PORT, `declarat-33d4f455`)
 - **Trigger:** Automatic on push to `main` branch
 - **Stages:** lint and scaffold validation; unit tests and sampled level
   validation; production build and bundle limits; then Chromium E2E tests

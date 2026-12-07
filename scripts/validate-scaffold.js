@@ -5,7 +5,7 @@
  *
  * Local parity for the structural checks of the mobile-gaming-ci Argo
  * WorkflowTemplate's lint step (declarative-config,
- * k8s/iad-ci/argo-workflows/): every src/games/<name>/ directory must
+ * k8s/iad-ci/argo-workflows/, retired with iad-ci; move-list row 60): every src/games/<name>/ directory must
  * contain the seven required scaffold files, and every levels.json must
  * hold at least 3 levels. CI runs those as inline shell; this script is
  * the npm-runnable equivalent, wired into `npm test` via pretest so a

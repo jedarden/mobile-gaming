@@ -6,6 +6,8 @@
 
 ---
 
+> **CI moved off iad-ci (2026-12-07).** iad-ci is retired (unschedulable since 2026-11-30, hard stop 2026-12-08 17:00 CT); nothing should depend on it. CI runs on Argo Workflows on **ardenone-cluster, namespace `ci`**: shared templates vendored under `declarative-config/k8s/ardenone-cluster/ci/` (upstream `argo-ci-templates`), triggers in `declarative-config/k8s/ardenone-cluster/argo-events/ci-generic-sensor.yml`, Forgejo push webhook to `https://webhooks-ardenone-cluster.ardenone.com/ci-push`; read-only status: `kubectl --server=http://traefik-ardenone-cluster:8001 -n ci get workflows`. Porting recipe: `declarative-config/docs/spot-exit/ci-skeleton.md`. The Pages deploy for this repo uses the shared `website-build` (move-list row 21, NEEDS-PORT until a fresh Cloudflare Pages credential is issued for the website child; its site entry in `ci/website-sites-configmap.yml` runs the unit and level tests before the build). The separate `mobile-gaming-ci` template is move-list row 60 (dormant manual, not ported unless the owner asks). Both are tracked by `declarat-33d4f455`. iad-ci names below describe the retired path, kept as the behaviour the port must preserve.
+
 ## Executive Summary
 
 **Result:** [✅ PASSED | ❌ FAILED | ⚠️ PARTIAL]
@@ -143,7 +145,7 @@
 
 ## Workflow Run IDs for Reference
 
-**All workflows available in argo-workflows namespace on iad-ci cluster:**
+**All workflows available in the `ci` namespace on ardenone-cluster (`kubectl --server=http://traefik-ardenone-cluster:8001 -n ci get workflows`):**
 
 - Run #1: `workflow-id-here`
 - Run #2: `workflow-id-here`

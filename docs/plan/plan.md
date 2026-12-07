@@ -615,8 +615,9 @@ Commands: `npm run portal:build -- --game <g> --portal <p>`, `npm run portal:che
 `npm run portal:assets`, `npm run portal:doctor`. CI (non-interactive): `mobile-gaming-ci` gains a
 `portal-bundles` step after `build` that runs `npm ci && npm run portal:release` and archives
 `release/*.zip` + manifests as output artifacts (repository key `mobile-gaming-portal-bundles-v1`,
-bucket `ci-release-artifacts`, 90-day lifecycle rule); the change is made in
-`declarative-config/k8s/iad-ci/argo-workflows/` and tracked on this repo's bead. Upload is human:
+bucket `ci-release-artifacts`, 90-day lifecycle rule); the change is made on
+ardenone-cluster's `ci` lane (`declarative-config/k8s/ardenone-cluster/ci/` + `argo-events/ci-generic-sensor.yml`;
+iad-ci is retired and `mobile-gaming-ci` is move-list row 60, not yet ported) and tracked on this repo's bead. Upload is human:
 download the zip from the Argo UI run of the chosen commit (or rebuild locally), verify
 `portal-manifest.json` `gitSha`, upload.
 
