@@ -435,7 +435,17 @@ class WaterSortScene extends Phaser.Scene {
 
             const midX = fromX + (blob.x - fromX) * 0.3;
             const midY = sourceTopY - arcHeight * 0.5;
-            this.pourGraphics.quadraticCurveTo(midX, midY, blob.x, blob.y);
+            // Phaser Graphics has lineTo but no quadraticCurveTo. Sample the
+            // quadratic path so the stream keeps its arc without throwing on
+            // the first pour in the release build.
+            for (let step = 1; step <= 8; step++) {
+              const t = step / 8;
+              const inverse = 1 - t;
+              this.pourGraphics.lineTo(
+                inverse * inverse * fromX + 2 * inverse * t * midX + t * t * blob.x,
+                inverse * inverse * sourceTopY + 2 * inverse * t * midY + t * t * blob.y
+              );
+            }
             this.pourGraphics.strokePath();
           }
 

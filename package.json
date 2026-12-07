@@ -24,7 +24,8 @@
     "lint": "eslint src/",
     "portal:build": "node scripts/portal-build.js",
     "portal:check": "node scripts/portal-check.js",
-    "portal:package": "node scripts/portal-package.js"
+    "portal:package": "node scripts/portal-package.js",
+    "portal:smoke": "node scripts/portal-smoke.js"
   },
   "dependencies": {
     "cannon-es": "^0.20.0",
