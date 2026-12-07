@@ -25,7 +25,9 @@
     "portal:build": "node scripts/portal-build.js",
     "portal:check": "node scripts/portal-check.js",
     "portal:package": "node scripts/portal-package.js",
-    "portal:smoke": "node scripts/portal-smoke.js"
+    "portal:smoke": "node scripts/portal-smoke.js",
+    "portal:release": "node scripts/portal-release.js",
+    "portal:doctor": "node scripts/portal-doctor.js"
   },
   "dependencies": {
     "cannon-es": "^0.20.0",

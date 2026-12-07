@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "games": {
+    "water-sort": {
+      "enabled": ["crazygames"],
+      "version": "1.0.0",
+      "title": "Water Sort",
+      "description": "Pour colored water between tubes until every tube holds a single color.",
+      "controls": {
+        "mouse": "Click a tube, then the tube to pour into",
+        "touch": "Tap a tube, then the tube to pour into",
+        "keyboard": "1-9 and 0 select tubes, U undo, R restart, H hint"
+      },
+      "orientation": "any"
+    }
+  }
+}
