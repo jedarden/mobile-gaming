@@ -1,0 +1,349 @@
+// CLI-level tests for scripts/portal-check.js and scripts/portal-package.js
+// (bead mobgame-436d178b): one fixture per first-rule-set rule under
+// tests/portal/fixtures/<rule>/, each materialized to a temp dir — bulk
+// fixture bytes (multi-MB blobs, 51-file trees) are generated at test time
+// so the repo never carries them. Running the checker as a CLI process is
+// the acceptance gate: it exercises arg parsing, exit codes and both output
+// formats end to end.
+//
+// Exit codes: 0 pass · 1 violation · 2 usage error or build missing.
+
+import { describe, it, expect, afterAll } from 'vitest';
+import { spawnSync, execFileSync } from 'node:child_process';
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { randomBytes } from 'node:crypto';
+import {
+  CHECKER_VERSION,
+  LIMITS,
+  parseGamesJson,
+  resolveVersionFromGamesJson,
+} from '../../scripts/portal-lib.js';
+
+const HERE = dirname(fileURLToPath(import.meta.url)); // tests/portal
+const ROOT = join(HERE, '..', '..');                  // repo root
+const CHECKER = join(ROOT, 'scripts', 'portal-check.js');
+const PACKAGER = join(ROOT, 'scripts', 'portal-package.js');
+const FIXTURES = join(HERE, 'fixtures');
+
+// One temp root per test-file run; removed in afterAll.
+const TMP_ROOT = mkdtempSync(join(tmpdir(), 'portal-check-test-'));
+afterAll(() => {
+  rmSync(TMP_ROOT, { recursive: true, force: true });
+});
+
+// Copy tests/portal/fixtures/<name>/ into a fresh temp dir; `populate` adds
+// the rule's generated bulk content (FIXTURE.md documents it per fixture).
+function materialize(name, populate) {
+  const dest = join(TMP_ROOT, `${name}-${randomBytes(4).toString('hex')}`);
+  cpSync(join(FIXTURES, name), dest, { recursive: true });
+  if (populate) populate(dest);
+  return dest;
+}
+
+// Run the checker as a CLI process. --game selects bundle mode: the full
+// first rule set runs against --dir. Default output is JSON (one object on
+// stdout's last line).
+function runCheck(dirPath, { portal = 'none', game = 'fixture', rules = null, json = true } = {}) {
+  const args = [CHECKER, '--dir', dirPath, '--portal', portal];
+  if (game) args.push('--game', game); // bundle mode: all eight rules
+  if (rules) args.push('--rules', rules);
+  if (json) args.push('--json');
+  const r = spawnSync(process.execPath, args, { encoding: 'utf8' });
+  return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
+}
+
+// --- first rule set: one violating fixture per rule -------------------------
+
+describe('portal-check: one violating fixture per first-rule-set rule', () => {
+  // Each case materializes tests/portal/fixtures/<rule>/ into a fresh temp
+  // dir (populate adds generated bulk bytes; FIXTURE.md documents them),
+  // runs the checker in bundle mode (--game), and asserts exit 1 with the
+  // rule named among the error findings.
+  const CASES = [
+    {
+      rule: 'total-size',
+      portal: 'none',
+      populate: (d) => writeFileSync(
+        join(d, 'assets/big.bin'),
+        Buffer.alloc(LIMITS.TOTAL_SIZE + 512 * 1024, 0x41),
+      ),
+    },
+    {
+      rule: 'initial-size',
+      portal: 'none',
+      populate: (d) => writeFileSync(
+        join(d, 'assets/entry.js'),
+        `const data="${randomBytes(700 * 1024).toString('base64')}";\n`,
+      ),
+    },
+    {
+      rule: 'file-size',
+      portal: 'none',
+      populate: (d) => writeFileSync(
+        join(d, 'assets/big.bin'),
+        Buffer.alloc(LIMITS.FILE_SIZE_HARD + 512 * 1024, 0),
+      ),
+    },
+    {
+      rule: 'file-count', portal: 'none',
+      populate: (d) => {
+        mkdirSync(join(d, 'assets'), { recursive: true });
+        for (let i = 0; i < LIMITS.FILE_COUNT + 1; i += 1) {
+          writeFileSync(join(d, `assets/gen-${i}.txt`), 'x');
+        }
+      },
+    },
+    { rule: 'absolute-path', portal: 'none' },
+    { rule: 'external-url', portal: 'none' },
+    { rule: 'sdk-missing', portal: 'crazygames' },
+    { rule: 'sdk-foreign', portal: 'crazygames' },
+  ];
+
+  for (const { rule, portal, populate } of CASES) {
+    it(`fixture ${rule} exits 1 naming the rule`, () => {
+      const dir = materialize(rule, populate);
+      const r = runCheck(dir, { portal });
+      expect(r.status).toBe(1);
+      const out = parseJsonLine(r.stdout);
+      expect(out.pass).toBe(false);
+      expect(out.findings.flatMap((f) => f.rule)).toContain(rule);
+      expect(out.findings.find((f) => f.rule === rule).severity).toBe('error');
+      // findings never print file contents — only rule, path, short reason.
+      expect(`${r.stdout}${r.stderr}`).not.toContain('CANARY');
+    });
+  }
+});
+
+// --- parse helper ------------------------------------------------------------
+
+function parseJsonLine(out) {
+  return JSON.parse(out.trim().split('\n').at(-1));
+}
+
+// --- clean fixture passes everything -----------------------------------------
+
+describe('portal-check: clean fixture', () => {
+  it('exits 0 with pass=true and no findings under the full rule set', () => {
+    const dir = materialize('clean');
+    const r = runCheck(dir, { portal: 'none' });
+    expect(r.status).toBe(0);
+    const out = parseJsonLine(r.stdout);
+    expect(out).toEqual({ game: 'fixture', portal: 'none', pass: true, findings: [] });
+  });
+
+  it('prints one RULE file: detail line per finding plus a summary line', () => {
+    const dir = materialize('absolute-path');
+    const r = runCheck(dir, { portal: 'none', json: false });
+    expect(r.status).toBe(1);
+    const lines = r.stdout.trim().split('\n');
+    expect(lines[0]).toMatch(/^ABSOLUTE-PATH index\.html: /);
+    expect(lines.at(-1)).toMatch(/1 error\(s\), 0 warning\(s\): FAIL — fixture\/none/);
+  });
+
+  it('site mode without --game runs only the SDK rules and passes a plain dist', () => {
+    const dir = materialize('clean');
+    const r = runCheck(dir, { portal: 'none', game: null });
+    expect(r.status).toBe(0);
+    const out = parseJsonLine(r.stdout);
+    expect(out.pass).toBe(true);
+    expect(out.findings).toEqual([]);
+  });
+
+  it('a none/site build must reference no portal SDK (sdk-foreign)', () => {
+    const dir = materialize('clean');
+    writeFileSync(
+      join(dir, 'index.html'),
+      '<!DOCTYPE html>\n<html><head><script src="https://sdk.crazygames.com/crazygames-sdk-v3.js"></script></head><body></body></html>\n',
+    );
+    const r = runCheck(dir, { portal: 'none', game: null });
+    expect(r.status).toBe(1);
+    const out = parseJsonLine(r.stdout);
+    expect(out.findings.flatMap((f) => f.rule)).toContain('sdk-foreign');
+  });
+
+  it('file-size warning alone does not fail the run (exit 0)', () => {
+    const dir = materialize('clean', (d) => writeFileSync(
+      join(d, 'assets/warn.bin'),
+      Buffer.alloc(LIMITS.FILE_SIZE_WARN + 64 * 1024, 0x42),
+    ));
+    const r = runCheck(dir, { portal: 'none' });
+    expect(r.status).toBe(0);
+    const out = parseJsonLine(r.stdout);
+    expect(out.pass).toBe(true);
+    const warn = out.findings.filter((f) => f.rule === 'file-size');
+    expect(warn).toHaveLength(1);
+    expect(warn[0].severity).toBe('warning');
+  });
+});
+
+// --- usage errors exit 2 ------------------------------------------------------
+
+describe('portal-check: usage errors exit 2', () => {
+  it('no arguments', () => {
+    const r = spawnSync(process.execPath, [CHECKER], { encoding: 'utf8' });
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain('usage:');
+  });
+
+  it('unknown portal', () => {
+    const r = spawnSync(process.execPath, [CHECKER, '--dir', TMP_ROOT, '--portal', 'nope'], { encoding: 'utf8' });
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain('unknown portal');
+  });
+
+  it('build dir missing', () => {
+    const r = spawnSync(process.execPath, [CHECKER, '--dir', join(TMP_ROOT, 'missing-dir'), '--portal', 'none'], { encoding: 'utf8' });
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain('build dir not found');
+  });
+
+  it('unknown rule via --rules', () => {
+    const dir = materialize('clean');
+    const r = spawnSync(process.execPath, [CHECKER, '--dir', dir, '--portal', 'none', '--rules', 'total-size,no-such-rule'], { encoding: 'utf8' });
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain('unknown rule');
+  });
+});
+
+// --- portal-package -----------------------------------------------------------
+
+describe('portal-package', () => {
+  // HEAD sha of the repo — null outside a git checkout (a `git archive HEAD`
+  // verification extraction has no .git), where the packager names zips and
+  // manifests with 'unknown'/null instead.
+  const sha7 = (() => {
+    try {
+      return execFileSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8' })
+        .trim()
+        .slice(0, 7);
+    } catch {
+      return null;
+    }
+  })();
+
+  function packageFixture(populate) {
+    const dir = materialize('clean', populate);
+    const out = join(TMP_ROOT, `pkg-${randomBytes(4).toString('hex')}`);
+    const r = spawnSync(
+      process.execPath,
+      [PACKAGER, '--dir', dir, '--game', 'demo-game', '--portal', 'crazygames', '--out', out, '--json'],
+      { encoding: 'utf8' },
+    );
+    return { r, out };
+  }
+
+  function readZipEntries(zipPath) {
+    const buf = readFileSync(zipPath);
+    const entries = [];
+    let off = 0;
+    while (off + 30 <= buf.length && buf.readUInt32LE(off) === 0x04034b50) {
+      const method = buf.readUInt16LE(off + 8);
+      const csize = buf.readUInt32LE(off + 18);
+      const usize = buf.readUInt32LE(off + 22);
+      const nameLen = buf.readUInt16LE(off + 26);
+      const extraLen = buf.readUInt16LE(off + 28);
+      const name = buf.subarray(off + 30, off + 30 + nameLen).toString('utf8');
+      const dataStart = off + 30 + nameLen + extraLen;
+      entries.push({ name, method, usize, data: buf.subarray(dataStart, dataStart + usize) });
+      off = dataStart + csize;
+    }
+    return entries;
+  }
+
+  it('writes <game>-<portal>-<version>+<sha7>.zip and a sidecar manifest', () => {
+    const { r, out } = packageFixture();
+    expect(r.status).toBe(0);
+    const res = parseJsonLine(r.stdout);
+    const expectedName = `demo-game-crazygames-0.0.0+${sha7 ?? 'unknown'}`;
+    expect(res.zipPath).toBe(join(out, `${expectedName}.zip`));
+    expect(res.manifestPath).toBe(join(out, `${expectedName}.manifest.json`));
+    expect(existsSync(res.zipPath)).toBe(true);
+    expect(existsSync(res.manifestPath)).toBe(true);
+  });
+
+  it('zip contains the bundle plus portal-manifest.json, all store-method', () => {
+    const { r, out } = packageFixture();
+    expect(r.status).toBe(0);
+    const res = parseJsonLine(r.stdout);
+    const entries = readZipEntries(res.zipPath);
+    const names = entries.map((e) => e.name);
+    expect(names).toContain('index.html');
+    expect(names).toContain('assets/entry.js');
+    expect(names).toContain('portal-manifest.json');
+    for (const e of entries) expect(e.method).toBe(0);
+  });
+
+  it('manifest (sidecar and in-zip) carries the plan §7.1 fields', () => {
+    const { r, out } = packageFixture();
+    expect(r.status).toBe(0);
+    const res = parseJsonLine(r.stdout);
+    const sidecar = JSON.parse(readFileSync(res.manifestPath, 'utf8'));
+    const inZip = JSON.parse(readZipEntries(res.zipPath)
+      .find((e) => e.name === 'portal-manifest.json').data.toString('utf8'));
+    expect(sidecar).toEqual(inZip);
+    for (const m of [sidecar, inZip]) {
+      expect(m.game).toBe('demo-game');
+      expect(m.portal).toBe('crazygames');
+      expect(m.version).toBe('0.0.0');
+      // null inside a git-archive verification extraction (no .git).
+      expect(m.gitSha === null || /^[0-9a-f]{40}$/.test(m.gitSha)).toBe(true);
+      expect(m.builtAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+      expect(m.fileCount).toBe(sidecar.files.length);
+      expect(m.totalBytes).toBe(sidecar.files.reduce((s, f) => s + f.bytes, 0));
+      expect(m.checkerVersion).toBe(CHECKER_VERSION);
+      for (const f of m.files) {
+        expect(Object.keys(f).sort()).toEqual(['bytes', 'gzBytes', 'path', 'sha256']);
+        expect(f.sha256).toMatch(/^[0-9a-f]{64}$/);
+        expect(f.gzBytes).toBeGreaterThan(0);
+        expect(typeof f.bytes).toBe('number');
+      }
+    }
+  });
+
+  it('initialGzBytes is the gz sum of the resolved entry graph', () => {
+    const { r, out } = packageFixture();
+    expect(r.status).toBe(0);
+    const res = parseJsonLine(r.stdout);
+    const sidecar = JSON.parse(readFileSync(res.manifestPath, 'utf8'));
+    expect(sidecar.initialGzBytes).toBeGreaterThan(0);
+    expect(sidecar.initialGzBytes).toBeLessThan(LIMITS.INITIAL_GZ);
+  });
+
+  it('usage error: missing --portal exits 2', () => {
+    const r = spawnSync(process.execPath, [PACKAGER, '--dir', TMP_ROOT], { encoding: 'utf8' });
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain('usage:');
+  });
+});
+
+// --- version resolution (DN-10) ------------------------------------------------
+
+describe('bundle version resolution', () => {
+  it('falls back to 0.0.0 when portal/games.json is absent', () => {
+    expect(resolveVersionFromGamesJson(null, 'demo-game')).toBe(null);
+    expect(resolveVersionFromGamesJson({}, 'demo-game')).toBe(null);
+    expect(resolveVersionFromGamesJson({ games: {} }, 'demo-game')).toBe(null);
+  });
+
+  it('reads games.<game>.version when the game entry exists', () => {
+    const data = parseGamesJson('{"games":{"demo-game":{"version":"2.3.4"}}}');
+    expect(resolveVersionFromGamesJson(data, 'demo-game')).toBe('2.3.4');
+    expect(resolveVersionFromGamesJson(data, 'other-game')).toBe(null);
+  });
+
+  it('ignores non-string or blank versions', () => {
+    expect(resolveVersionFromGamesJson({ games: { g: { version: 7 } } }, 'g')).toBe(null);
+    expect(resolveVersionFromGamesJson({ games: { g: { version: '  ' } } }, 'g')).toBe(null);
+  });
+});

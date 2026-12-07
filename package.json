@@ -21,7 +21,9 @@
     "test:timing:md": "node scripts/aggregate-timing-data.js --format markdown",
     "generate:icons": "node scripts/generate-icons.js",
     "generate:og": "node scripts/generate-og.js",
-    "lint": "eslint src/"
+    "lint": "eslint src/",
+    "portal:check": "node scripts/portal-check.js",
+    "portal:package": "node scripts/portal-package.js"
   },
   "dependencies": {
     "cannon-es": "^0.20.0",

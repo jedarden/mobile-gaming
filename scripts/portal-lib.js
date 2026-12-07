@@ -1,0 +1,497 @@
+// Shared library for the portal packager and checker CLIs
+// (scripts/portal-package.js, scripts/portal-check.js).
+//
+// Layout conventions (plan §6/§14): a portal build lives at
+// `release/<portal>/<game>/`; a packaged bundle is
+// `release/<game>-<portal>-<version>+<sha7>.zip` plus a sidecar
+// `release/<name>.manifest.json`. `release/` is a build-output dir (plan §7.2,
+// gitignored) so packaged zips never dirty the working tree.
+//
+// `checkerVersion` (plan §7.1) is the semantic version of the rule set a
+// manifest was produced under. Bump when a rule, threshold or manifest schema
+// changes.
+export const CHECKER_VERSION = '1.0.0';
+
+// Rule ids (plan §14, first rule set). Array order defines report order.
+export const RULE_IDS = [
+  'total-size',
+  'initial-size',
+  'file-size',
+  'file-count',
+  'absolute-path',
+  'external-url',
+  'sdk-missing',
+  'sdk-foreign',
+];
+
+// Budgets (plan §12). 1024-byte KB/MiB, matching scripts/check-bundle-size.js.
+export const LIMITS = {
+  TOTAL_SIZE: 5 * 1024 * 1024,
+  INITIAL_GZ: 500 * 1024,
+  FILE_SIZE_HARD: 30 * 1024 * 1024,
+  FILE_SIZE_WARN: 512 * 1024,
+  FILE_COUNT: 50,
+};
+
+// Known portal SDKs. `origin` matches any bundle reference; `script` is the
+// exact URL a build for that portal must reference (sdk-missing). A build
+// must reference only its own portal's SDK (sdk-foreign).
+export const PORTAL_SDKS = {
+  crazygames: {
+    origin: 'sdk.crazygames.com',
+    script: 'https://sdk.crazygames.com/crazygames-sdk-v3.js',
+  },
+  youtube: {
+    origin: 'www.youtube.com/game_api',
+    script: 'https://www.youtube.com/game_api/v1',
+  },
+  poki: { origin: 'game-cdn.poki.com', script: null },
+  gamepix: { origin: 'sdk.gamepix.com', script: null },
+};
+
+// Portal ids accepted on --portal. `none` is the plain site build; `fake` is
+// the test-adapter build (no external SDK). Unknown ids are a usage error.
+export const PORTAL_IDS = ['none', 'fake', ...Object.keys(PORTAL_SDKS)];
+
+// --- filesystem helpers -----------------------------------------------------
+
+import { readFileSync, readdirSync, statSync } from 'fs';
+import { join, dirname, posix } from 'path';
+import { gzipSync } from 'zlib';
+import { createHash } from 'crypto';
+import { execFileSync } from 'child_process';
+
+// Walk `dir`; return [{ path, bytes }] with posix-relative paths, sorted.
+export function walkDir(dir) {
+  const out = [];
+  const visit = (abs, rel) => {
+    for (const e of readdirSync(abs, { withFileTypes: true })) {
+      const relPath = rel ? `${rel}/${e.name}` : e.name;
+      if (e.isDirectory()) visit(join(abs, e.name), relPath);
+      else if (e.isFile()) out.push({ path: relPath, bytes: statSync(join(abs, e.name)).size });
+    }
+  };
+  visit(dir, '');
+  out.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  return out;
+}
+
+// Read one bundle file as text; null when missing/unreadable.
+export function readTextFile(rootDir, relPath) {
+  try {
+    return readFileSync(join(rootDir, relPath), 'utf8');
+  } catch {
+    return null;
+  }
+}
+
+// Read one bundle file as bytes; null when missing/unreadable.
+export function readBinaryFile(rootDir, relPath) {
+  try {
+    return readFileSync(join(rootDir, relPath));
+  } catch {
+    return null;
+  }
+}
+
+// --- gzip / hash helpers ----------------------------------------------------
+
+export function gzipSize(buf) {
+  return gzipSync(buf).length;
+}
+
+export function sha256(buf) {
+  return createHash('sha256').update(buf).digest('hex');
+}
+
+// --- comment stripping ------------------------------------------------------
+
+// Strip /* */ comments (license banners included). Line comments are handled
+// by the string-aware JS scanner; CSS never has line comments.
+export function stripBlockComments(src) {
+  return src.replace(/\/\*[\s\S]*?\*\//g, '');
+}
+
+// --- JS string-literal scanner ---------------------------------------------
+//
+// Extracts string-literal values from JS while skipping comments, so URLs in
+// comments and license banners (e.g. Phaser's ~1,559 URLs) never become
+// findings. Regex literals are detected with the standard operator heuristic;
+// a mis-detected division only risks a harmless false negative.
+
+const REGEX_PRECEDERS = new Set([
+  '(', ',', '=', ':', '[', '!', '&', '|', '?', '{', '}',
+  ';', '*', '%', '<', '>', '~', '^', '-', '+',
+]);
+
+// A `/` starts a regex literal when it follows an operator, a keyword like
+// `return`, an opening template substitution, or nothing (start of input).
+function regexAllowedAfter(ch, word) {
+  if (ch === '' || ch === '\n') return true;
+  if (REGEX_PRECEDERS.has(ch)) return true;
+  return ['return', 'typeof', 'case', 'in', 'of', 'instanceof', 'new', 'delete', 'void', 'do', 'else', 'yield', 'await'].includes(word);
+}
+
+// Collect string values; template-literal static parts are collected too;
+// `${...}` substitutions are scanned recursively.
+export function extractJsStrings(src, depth = 0) {
+  const strings = [];
+  const n = src.length;
+  let i = 0;
+  // Last non-space code char, and the trailing identifier word if any.
+  let lastCh = '';
+  let lastWord = '';
+  const templateStack = [];
+  while (i < n) {
+    const c = src[i];
+    if (templateStack.length > 0) {
+      const top = templateStack[templateStack.length - 1];
+      if (c === '\\') { top.buf += src.slice(i, i + 2); i += 2; continue; }
+      if (c === '`') {
+        templateStack.pop();
+        strings.push(top.buf);
+        lastCh = 's';
+        lastWord = '';
+        i += 1;
+        continue;
+      }
+      if (c === '$' && src[i + 1] === '{') {
+        const end = findSubstitutionEnd(src, i + 2, n, 0);
+        if (end > i + 2) {
+          const inner = src.slice(i + 2, end - 1);
+          if (depth < 8) strings.push(...extractJsStrings(inner, depth + 1));
+        }
+        i = Math.min(end, n);
+        lastCh = 's';
+        lastWord = '';
+        continue;
+      }
+      top.buf += c;
+      i += 1;
+      continue;
+    }
+    // code mode
+    if (c === '/' && src[i + 1] === '/') {
+      while (i < n && src[i] !== '\n') i += 1;
+      continue;
+    }
+    if (c === '/' && src[i + 1] === '*') {
+      const close = src.indexOf('*/', i + 2);
+      i = close === -1 ? n : close + 2;
+      continue;
+    }
+    if (c === "'" || c === '"') {
+      let buf = '';
+      i += 1;
+      while (i < n) {
+        if (src[i] === '\\') { buf += src[i + 1] ?? ''; i += 2; continue; }
+        if (src[i] === c) { i += 1; break; }
+        buf += src[i];
+        i += 1;
+      }
+      strings.push(buf);
+      lastCh = 's';
+      lastWord = '';
+      continue;
+    }
+    if (c === '`') {
+      templateStack.push({ buf: '' });
+      i += 1;
+      continue;
+    }
+    if (c === '/' && regexAllowedAfter(lastCh, lastWord)) {
+      // Skip a regex literal: `\` escapes, `[...]` may hold unescaped `/`.
+      i += 1;
+      let inClass = false;
+      let closed = false;
+      while (i < n) {
+        const rc = src[i];
+        if (rc === '\\') { i += 2; continue; }
+        if (rc === '[') inClass = true;
+        else if (rc === ']') inClass = false;
+        else if (rc === '/' && !inClass) { closed = true; i += 1; break; }
+        else if (rc === '\n') { closed = false; break; }
+        i += 1;
+      }
+      if (closed) { lastCh = 's'; lastWord = ''; i += 1; continue; }
+      // division, not a regex: fall through with the `/` still unconsumed
+      lastCh = '/';
+      lastWord = '';
+      i += 1;
+      continue;
+    }
+    if (c === '\n') {
+      lastCh = '\n';
+      lastWord = '';
+      i += 1;
+      continue;
+    }
+    if (/\s/.test(c)) { i += 1; continue; }
+    lastCh = c;
+    lastWord = /[A-Za-z0-9_$]/.test(c) ? lastWord + c : c;
+    i += 1;
+  }
+  return strings;
+}
+
+// Index just past the `}` closing a template substitution, skipping strings,
+// templates, comments and nested braces. Depth-bounded recursion for nested
+// substitutions; a URL inside them is found by the recursive scan instead.
+function findSubstitutionEnd(src, i, n, depth) {
+  let braceDepth = 1;
+  while (i < n) {
+    const c = src[i];
+    if (c === "'" || c === '"') {
+      i += 1;
+      while (i < n) {
+        if (src[i] === '\\') { i += 2; continue; }
+        if (src[i] === c) { break; }
+        i += 1;
+      }
+      i += 1;
+      continue;
+    }
+    if (c === '`') {
+      const end = findTemplateEnd(src, i, n);
+      i = end;
+      continue;
+    }
+    if (c === '/' && src[i + 1] === '/') {
+      while (i < n && src[i] !== '\n') i += 1;
+      continue;
+    }
+    if (c === '/' && src[i + 1] === '*') {
+      const close = src.indexOf('*/', i + 2);
+      i = close === -1 ? n : close + 2;
+      continue;
+    }
+    if (c === '{') braceDepth += 1;
+    else if (c === '}') {
+      braceDepth -= 1;
+      if (braceDepth === 0) return i + 1;
+    }
+    i += 1;
+  }
+  return n;
+}
+
+function findTemplateEnd(src, i, n) {
+  i += 1;
+  while (i < n) {
+    if (src[i] === '\\') { i += 2; continue; }
+    if (src[i] === '`') return i + 1;
+    if (src[i] === '$' && src[i + 1] === '{') {
+      i = findSubstitutionEnd(src, i + 2, n, 0);
+      continue;
+    }
+    i += 1;
+  }
+  return n;
+}
+
+// --- reference extractors (HTML / CSS) --------------------------------------
+
+const HTML_REF_RE = /\s(src|href|srcset)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/gi;
+
+// HTML src/href/srcset attribute values as [{ attr, value }].
+export function extractHtmlRefs(html) {
+  const out = [];
+  HTML_REF_RE.lastIndex = 0;
+  let m;
+  while ((m = HTML_REF_RE.exec(html)) !== null) {
+    const value = m[2] ?? m[3] ?? m[4] ?? '';
+    if (value !== '') out.push({ attr: m[1].toLowerCase(), value });
+  }
+  return out;
+}
+
+// Individual URL candidates from one attr value (srcset lists several).
+export function htmlRefCandidates(value, attr) {
+  if (attr !== 'srcset') return [value];
+  return value.split(',').map((part) => part.trim().split(/\s+/)[0]).filter(Boolean);
+}
+
+// True for values naming an external origin (absolute http(s) or
+// protocol-relative). The URL itself is the short reason in findings.
+export function isExternalRef(value) {
+  return /^https?:\/\/\S/.test(value) || /^\/\/[a-z0-9]/i.test(value);
+}
+
+// XML namespaces are identifiers, not fetchable references.
+export function isXmlNamespaceRef(value) {
+  return /^https?:\/\/(www\.)?w3\.org\//.test(value);
+}
+
+// Which portal's SDK does a reference belong to, if any?
+export function classifySdkRef(value) {
+  for (const [portal, def] of Object.entries(PORTAL_SDKS)) {
+    if (def.origin && value.includes(def.origin)) return portal;
+  }
+  return null;
+}
+
+// --- entry graph ------------------------------------------------------------
+//
+// The initial-download set: the entry index.html plus everything it pulls
+// before first paint — script src, modulepreload and stylesheet links, local
+// url() targets, and static import chains. Dynamic import() chunks are
+// lazy and stay outside the graph (plan §12 initial download).
+
+// Resolve an attr/url() value to a bundle-relative path; null when it is not
+// a local file reference (fragment, scheme, external, missing file).
+export function resolveLocalRef(value, exists) {
+  if (value === '' || value.startsWith('#')) return null;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(value)) return null; // data:, mailto:, …
+  if (isExternalRef(value)) return null;
+  const clean = value.split('#')[0].split('?')[0];
+  if (clean === '') return null;
+  const parts = [];
+  for (const seg of clean.split('/')) {
+    if (seg === '' || seg === '.') continue;
+    if (seg === '..') parts.pop();
+    else parts.push(seg);
+  }
+  const normalized = parts.join('/');
+  for (const candidate of [normalized, `${normalized}.js`]) {
+    if (candidate !== '' && exists(candidate)) return candidate;
+  }
+  return null;
+}
+
+// Static import/export-from specifiers in bundled (minified) JS.
+export function extractStaticImports(js) {
+  const out = [];
+  const patterns = [
+    /\bimport\s[^;]{0,300}?\bfrom\s*['"]([^'"]+)['"]/g,
+    /\bimport\s*['"]([^'"]+)['"]/g,
+    /\bexport\b[^;]{0,300}?\bfrom\s*['"]([^'"]+)['"]/g,
+  ];
+  for (const re of patterns) {
+    re.lastIndex = 0;
+    let m;
+    while ((m = re.exec(js)) !== null) {
+      if (m[1]) out.push(m[1]);
+    }
+  }
+  return [...new Set(out)];
+}
+
+// BFS from the entry HTML over local references. Returns the graph paths, or
+// null when there is no root index.html to start from. CSS url() targets
+// resolve relative to the CSS file's own directory.
+export function resolveEntryGraph(rootDir, files) {
+  const byPath = new Set(files.map((f) => f.path));
+  if (!byPath.has('index.html')) return null;
+  const graph = new Set(['index.html']);
+  const queue = ['index.html'];
+  const seenImports = new Set();
+  const enqueue = (value, baseDir) => {
+    const local = resolveLocalRef(value, (p) => byPath.has(p));
+    if (local && !graph.has(local)) {
+      graph.add(local);
+      queue.push(local);
+    }
+  };
+  // Join a relative candidate onto the referencing file's directory, so CSS
+  // url() targets inside assets/ resolve against assets/ and not the root.
+  const enqueueFrom = (value, baseDir) => {
+    if (isExternalRef(value)) return;
+    enqueue(posix.join(baseDir ?? '', value));
+  };
+  while (queue.length > 0) {
+    const path = queue.shift();
+    const ext = path.slice(path.lastIndexOf('.') + 1);
+    if (ext === 'html') {
+      for (const { attr, value } of extractHtmlRefs(readTextFile(rootDir, path) ?? '')) {
+        for (const cand of htmlRefCandidates(value, attr)) enqueue(cand);
+      }
+    } else if (ext === 'css') {
+      const cleaned = stripBlockComments(readTextFile(rootDir, path) ?? '');
+      for (const { value } of extractCssRefs(cleaned)) {
+        enqueueFrom(value, posix.dirname(path));
+      }
+    } else if (ext === 'js' || ext === 'mjs') {
+      const js = readTextFile(rootDir, path) ?? '';
+      for (const spec of extractStaticImports(js)) {
+        if (!spec.startsWith('./') && !spec.startsWith('../')) continue;
+        const resolved = posix.normalize(posix.join(posix.dirname(path), spec));
+        if (byPath.has(resolved) && !seenImports.has(resolved)) {
+          seenImports.add(resolved);
+          enqueue(resolved);
+        }
+      }
+    }
+  }
+  return graph;
+}
+
+// --- version / git helpers --------------------------------------------------
+
+// Parse portal/games.json text (null when absent or invalid).
+export function parseGamesJson(text) {
+  if (text === null || text === undefined) return null;
+  try {
+    const data = JSON.parse(text);
+    return data && typeof data === 'object' ? data : null;
+  } catch {
+    return null;
+  }
+}
+
+// Bundle version for one game per DN-10: games.<game>.version. null when the
+// games.json or the game entry is missing — callers fall back to '0.0.0'.
+export function resolveVersionFromGamesJson(data, game) {
+  const version = data?.games?.[game]?.version;
+  return typeof version === 'string' && version.trim() !== '' ? version.trim() : null;
+}
+
+// Read portal/games.json from a repo root (null when absent or invalid).
+export function readPortalGamesJson(repoRoot) {
+  try {
+    return parseGamesJson(readFileSync(join(repoRoot, 'portal', 'games.json'), 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+// Resolve the bundle version for a game: portal/games.json when present,
+// else '0.0.0' (plan DN-10).
+export function resolveVersion(repoRoot, game) {
+  return resolveVersionFromGamesJson(readPortalGamesJson(repoRoot), game) ?? '0.0.0';
+}
+
+// HEAD sha of the repo containing `cwd`; null outside a git repo.
+export function resolveGitSha(cwd) {
+  try {
+    return execFileSync('git', ['rev-parse', 'HEAD'], { cwd, encoding: 'utf8' }).trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+// --- formatting helpers -----------------------------------------------------
+
+export function fmtKB(bytes) {
+  return `${Math.round(bytes / 1024)} KB`;
+}
+
+export function fmtMB(bytes) {
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+// CSS references (after comment stripping): url() targets and absolute
+// http(s)/protocol-relative quoted strings.
+export function extractCssRefs(css) {
+  const cleaned = stripBlockComments(css);
+  const out = [];
+  const urlRe = /url\(\s*(['"]?)([^'")]+)\1\s*\)/gi;
+  let m;
+  while ((m = urlRe.exec(cleaned)) !== null) {
+    const v = m[2].trim();
+    if (v !== '') out.push({ attr: 'url', value: v });
+  }
+  for (const s of extractJsStrings(cleaned)) {
+    if (isExternalRef(s)) out.push({ attr: 'str', value: s });
+  }
+  return out;
+}
