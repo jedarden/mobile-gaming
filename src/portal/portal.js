@@ -1,6 +1,7 @@
 import * as boundAdapter from '@portal/adapter';
 import noneAdapter from './adapters/none.js';
 import { isMidgameAllowed } from './ad-policy.js';
+import { installStorageBackend } from './storage-backend.js';
 
 const INIT_TIMEOUT_MS = 5_000;
 const AD_WATCHDOG_MS = 30_000;
@@ -106,6 +107,15 @@ function guardedAd(kind, resultForSuccess) {
 export function init() {
   trace('init');
   if (initPromise) return initPromise;
+
+  // DN-5 (plan §6.1): install the portal storage backend first — before the
+  // adapter initialises and before the game entry constructs the game — so
+  // every StorageManager (shared/hints.js constructs its own) routes through
+  // the module-level backend from its first read. Backend calls reach the SDK
+  // lazily, so installing before adapter init is safe; when the SDK is
+  // unavailable (EC-01) reads return null and writes are refused, keeping
+  // progress out of localStorage even in the degraded path.
+  trace('storage-backend', [installStorageBackend()]);
 
   initPromise = new Promise((resolve) => {
     let settled = false;

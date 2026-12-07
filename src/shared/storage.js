@@ -3,11 +3,77 @@
  *
  * Manages persistent storage with versioning and quota handling.
  * All keys are prefixed with `mg:` to avoid collisions.
+ *
+ * DN-5 (plan §6.1): the physical store is a pluggable module-level backend.
+ * The default is localStorage (site builds); portal builds install a portal
+ * backend via setStorageBackend() during portal.init(), before the game is
+ * constructed. Every StorageManager instance — shared/hints.js constructs
+ * its own — routes through the module-level backend, because instances
+ * resolve it per call, never at construction time.
  */
 
 const NAMESPACE = 'mg:';
 const VERSION = 1;
 const QUOTA_BUDGET = 4 * 1024 * 1024; // 4MB
+
+// Module-level backend (DN-5). `null` means the localStorage default.
+let activeBackend = null;
+
+// The default backend. Its methods resolve the `localStorage` global at call
+// time so tests (and environments without one) see whatever is installed on
+// globalThis when the call happens, exactly like the pre-backend code did.
+const localStorageBackend = {
+  getItem(fullKey) {
+    return localStorage.getItem(fullKey);
+  },
+  setItem(fullKey, value) {
+    localStorage.setItem(fullKey, value);
+  },
+  removeItem(fullKey) {
+    localStorage.removeItem(fullKey);
+  },
+  keys() {
+    const keys = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const fullKey = localStorage.key(i);
+      if (fullKey) keys.push(fullKey);
+    }
+    return keys;
+  },
+};
+
+/**
+ * Install (or reset) the module-level storage backend.
+ *
+ * A backend is a localStorage-shaped object plus enumeration:
+ * `{ getItem(key), setItem(key, value), removeItem(key), keys() }` — all
+ * operating on full namespaced (`mg:`-prefixed) string keys and string
+ * values. Pass null/undefined to restore the localStorage default.
+ *
+ * A backend whose setItem refuses a write (portal save budget, allow-list)
+ * should NOT throw: StorageManager.set() keeps the value in its per-session
+ * cache so the game stays playable; only persistence is refused.
+ *
+ * @param {{getItem: Function, setItem: Function, removeItem: Function, keys: Function}} [backend]
+ */
+export function setStorageBackend(backend) {
+  if (backend !== null && backend !== undefined) {
+    for (const method of ['getItem', 'setItem', 'removeItem', 'keys']) {
+      if (typeof backend[method] !== 'function') {
+        throw new TypeError(`setStorageBackend: backend.${method} must be a function`);
+      }
+    }
+  }
+  activeBackend = backend ?? null;
+}
+
+/**
+ * The backend StorageManager currently routes through (the installed one, or
+ * the localStorage default). Exposed for diagnostics and tests.
+ */
+export function getStorageBackend() {
+  return activeBackend ?? localStorageBackend;
+}
 
 /**
  * Estimate size of a value in bytes
@@ -52,7 +118,7 @@ export class StorageManager {
 
     try {
       const fullKey = this.getNamespacedKey(key);
-      const item = localStorage.getItem(fullKey);
+      const item = getStorageBackend().getItem(fullKey);
 
       if (!item) {
         return defaultValue;
@@ -95,7 +161,7 @@ export class StorageManager {
       }
 
       const fullKey = this.getNamespacedKey(key);
-      localStorage.setItem(fullKey, serialized);
+      getStorageBackend().setItem(fullKey, serialized);
 
       this.cache.set(key, value);
       this._updateAccess(key);
@@ -107,7 +173,7 @@ export class StorageManager {
         this._evictOldest(getSize({ v: VERSION, data: value }) + 1024);
         try {
           const fullKey = this.getNamespacedKey(key);
-          localStorage.setItem(fullKey, JSON.stringify({ v: VERSION, data: value }));
+          getStorageBackend().setItem(fullKey, JSON.stringify({ v: VERSION, data: value }));
           this.cache.set(key, value);
           this._updateAccess(key);
           return true;
@@ -125,7 +191,7 @@ export class StorageManager {
    */
   delete(key) {
     const fullKey = this.getNamespacedKey(key);
-    localStorage.removeItem(fullKey);
+    getStorageBackend().removeItem(fullKey);
     this.cache.delete(key);
     this.accessOrder = this.accessOrder.filter(k => k !== key);
   }
@@ -136,7 +202,7 @@ export class StorageManager {
   clear() {
     const keys = this._getAllKeys();
     for (const key of keys) {
-      localStorage.removeItem(this.getNamespacedKey(key));
+      getStorageBackend().removeItem(this.getNamespacedKey(key));
     }
     this.cache.clear();
     this.accessOrder = [];
@@ -151,7 +217,7 @@ export class StorageManager {
     const keys = this._getAllKeys();
     for (const key of keys) {
       const fullKey = this.getNamespacedKey(key);
-      const item = localStorage.getItem(fullKey);
+      const item = getStorageBackend().getItem(fullKey);
       if (item) {
         total += new Blob([item]).size;
       }
@@ -165,8 +231,7 @@ export class StorageManager {
    */
   _getAllKeys() {
     const keys = [];
-    for (let i = 0; i < localStorage.length; i++) {
-      const fullKey = localStorage.key(i);
+    for (const fullKey of getStorageBackend().keys()) {
       if (fullKey && fullKey.startsWith(NAMESPACE)) {
         keys.push(fullKey.slice(NAMESPACE.length));
       }
@@ -192,10 +257,10 @@ export class StorageManager {
     while (this.accessOrder.length > 0 && freed < neededBytes) {
       const oldest = this.accessOrder.shift();
       const fullKey = this.getNamespacedKey(oldest);
-      const item = localStorage.getItem(fullKey);
+      const item = getStorageBackend().getItem(fullKey);
       if (item) {
         freed += new Blob([item]).size;
-        localStorage.removeItem(fullKey);
+        getStorageBackend().removeItem(fullKey);
       }
       this.cache.delete(oldest);
     }
