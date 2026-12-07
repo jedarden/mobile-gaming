@@ -1,5 +1,5 @@
 {
-  "attempt_outcome_count": 65,
+  "attempt_outcome_count": 69,
   "bounds": {
     "record_inline": 65536,
     "seg_seal": 65536,
@@ -7,11 +7,11 @@
     "shard_split": 98304,
     "shard_target": 32768
   },
-  "created_at": "2026-12-07T11:59:42.417252106Z",
-  "event_count": 779,
+  "created_at": "2026-12-07T18:44:22.508796721Z",
+  "event_count": 817,
   "format": "checkpoint-set-v2",
   "issue_count": 113,
-  "max_local_ingestion_sequence": 779,
+  "max_local_ingestion_sequence": 817,
   "profile": "native-v1",
   "receipt_count": 0,
   "redaction_record_count": 0,
@@ -134,13 +134,13 @@
       "sha256": "f96bb602c3f465a4b75fa3b00af6918c48ff7003761c2702b9a3da4f5ab47af9"
     },
     {
-      "byte_length": 47718,
+      "byte_length": 54421,
       "class": "issue",
       "has_oversize_records": false,
-      "path": "set/shard/b185097a0607efc7207f47e5649981c135e58556b7403e6f7945cb4d57d14771.jsonl",
+      "path": "set/shard/ae5dec23e659db0cd95d293e72b3767fab9234fa7a7c21cbe45d7d8d21a66c37.jsonl",
       "prefix": "mobgame-1",
       "record_count": 13,
-      "sha256": "b185097a0607efc7207f47e5649981c135e58556b7403e6f7945cb4d57d14771"
+      "sha256": "ae5dec23e659db0cd95d293e72b3767fab9234fa7a7c21cbe45d7d8d21a66c37"
     },
     {
       "byte_length": 8713,
@@ -161,13 +161,13 @@
       "sha256": "62afeffbd5354e949bcae431521f4a513e9f6d6e2eee7e38505ec7d54c37778e"
     },
     {
-      "byte_length": 29220,
+      "byte_length": 29173,
       "class": "issue",
       "has_oversize_records": false,
-      "path": "set/shard/0d63b835cbc185697125cb37f24cbc7f8e07e32cbec619383c01c5a9c4066676.jsonl",
+      "path": "set/shard/3f720213e9fd9dfbf669850934a0c42d47e2e52fa755817bee8987e9d6e9b45b.jsonl",
       "prefix": "mobgame-4",
       "record_count": 7,
-      "sha256": "0d63b835cbc185697125cb37f24cbc7f8e07e32cbec619383c01c5a9c4066676"
+      "sha256": "3f720213e9fd9dfbf669850934a0c42d47e2e52fa755817bee8987e9d6e9b45b"
     },
     {
       "byte_length": 20510,
@@ -179,13 +179,13 @@
       "sha256": "d6f00f80cc6a0ad4bf2432a4d7a69dde5f05d3d028fd56cece29a61564bde418"
     },
     {
-      "byte_length": 15413,
+      "byte_length": 15366,
       "class": "issue",
       "has_oversize_records": false,
-      "path": "set/shard/900eaa94a4c1f31c97ba85c8d010a8db99009cb16bd27fd1c44c735aabd7447e.jsonl",
+      "path": "set/shard/78f19bbf73fe2eb900677bdf41cf18268b257fe1102ac45b9931d95eedd065ee.jsonl",
       "prefix": "mobgame-6",
       "record_count": 5,
-      "sha256": "900eaa94a4c1f31c97ba85c8d010a8db99009cb16bd27fd1c44c735aabd7447e"
+      "sha256": "78f19bbf73fe2eb900677bdf41cf18268b257fe1102ac45b9931d95eedd065ee"
     },
     {
       "byte_length": 31748,
@@ -224,22 +224,22 @@
       "sha256": "bb56f51b53a7e3f3817af6486f5c305500ff448de0d696e1a13100e9461dda6f"
     },
     {
-      "byte_length": 14406,
+      "byte_length": 16870,
       "class": "issue",
       "has_oversize_records": false,
-      "path": "set/shard/79376dfb4dd0d5b74e7b1c8772b9884d20b3cf3117f46e856615cca85e6a1e83.jsonl",
+      "path": "set/shard/e7c513ea14da569031fdebd5c526c7b24718c8100a9c4b8935695dbd98a84865.jsonl",
       "prefix": "mobgame-b",
       "record_count": 8,
-      "sha256": "79376dfb4dd0d5b74e7b1c8772b9884d20b3cf3117f46e856615cca85e6a1e83"
+      "sha256": "e7c513ea14da569031fdebd5c526c7b24718c8100a9c4b8935695dbd98a84865"
     },
     {
-      "byte_length": 12565,
+      "byte_length": 12518,
       "class": "issue",
       "has_oversize_records": false,
-      "path": "set/shard/9b955c8baa7a553042718f2f9ae1862f12380375f815f9284a0eabe8f34b8800.jsonl",
+      "path": "set/shard/7910eb8f0025b0c1254530447f5bed378ba4b7025f937ac865907697cf2ca291.jsonl",
       "prefix": "mobgame-c",
       "record_count": 8,
-      "sha256": "9b955c8baa7a553042718f2f9ae1862f12380375f815f9284a0eabe8f34b8800"
+      "sha256": "7910eb8f0025b0c1254530447f5bed378ba4b7025f937ac865907697cf2ca291"
     },
     {
       "byte_length": 7434,
@@ -269,20 +269,20 @@
       "sha256": "cf3bd03ad356f75a862c82d0c856b4cd6f60e851a37190bd5a23d9336a892c24"
     },
     {
-      "byte_length": 47859,
+      "byte_length": 50447,
       "class": "attempt_outcome",
       "has_oversize_records": false,
-      "path": "set/shard/fd656ae3b4d9ef3c33b8c2a642bababd1156a75b9e4405564585b0ace22b1df7.jsonl",
+      "path": "set/shard/191dd84ff18d3afecec697616a9fce0f52eb97c937698dbb3604c546980b8cec.jsonl",
       "prefix": "",
-      "record_count": 65,
-      "sha256": "fd656ae3b4d9ef3c33b8c2a642bababd1156a75b9e4405564585b0ace22b1df7"
+      "record_count": 69,
+      "sha256": "191dd84ff18d3afecec697616a9fce0f52eb97c937698dbb3604c546980b8cec"
     }
   ],
-  "snapshot_sequence": 779,
+  "snapshot_sequence": 817,
   "store_uuid": "e7306292-440c-b7cd-004b-6fcfdf2db163",
   "tail": {
-    "byte_length": 40228,
-    "event_count": 89,
+    "byte_length": 59785,
+    "event_count": 127,
     "has_oversize_records": false,
     "origin_range": {
       "first": [
@@ -291,15 +291,15 @@
       ],
       "last": [
         "e7306292-440c-b7cd-004b-6fcfdf2db163",
-        779
+        817
       ]
     },
-    "path": "set/seg/567b158dfdc7262bc7a7fedaf15944fc088a47943579e14a3ef8085acaac5906.jsonl",
+    "path": "set/seg/3f4b8ced5fac509b9306a25eda71387543e037fa6feb2dbb83796d614862e31b.jsonl",
     "sequence_range": [
       691,
-      779
+      817
     ],
-    "sha256": "567b158dfdc7262bc7a7fedaf15944fc088a47943579e14a3ef8085acaac5906"
+    "sha256": "3f4b8ced5fac509b9306a25eda71387543e037fa6feb2dbb83796d614862e31b"
   },
-  "total_record_count": 957
+  "total_record_count": 999
 }
