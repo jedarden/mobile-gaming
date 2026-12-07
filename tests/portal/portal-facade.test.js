@@ -18,7 +18,10 @@ const adapterState = vi.hoisted(() => ({
   getLocale: vi.fn(() => Promise.resolve('en-US')),
 }));
 
-vi.mock('@portal/adapter', () => adapterState, { virtual: true });
+// The vitest config aliases '@portal/adapter' to the real none adapter (site
+// parity), so the mock must mirror the original module's export shape —
+// including its default export — for vitest's namespace validation.
+vi.mock('@portal/adapter', () => ({ ...adapterState, default: adapterState }), { virtual: true });
 
 async function loadPortal() {
   vi.resetModules();

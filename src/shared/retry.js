@@ -8,6 +8,7 @@
 import { storage } from './storage.js';
 import { BLUISH_GREEN, BLUE, ORANGE, GRAY } from './colors.js';
 import { playSound } from './audio.js';
+import * as portal from '../portal/portal.js';
 
 const STORAGE_KEY_PREFIX = 'failures:';
 
@@ -36,6 +37,10 @@ export class RetryOverlay {
    * @param {Function} options.onShare - Callback for share button
    * @param {Function} options.onWatchReplay - Callback for watching replay (runner games)
    * @param {Function} options.onUndo - Callback for undo to last good state
+   * @param {boolean} [options.adBreakOnNext=true] - Whether the WIN overlay's
+   *   "Next Level" action awaits the level-complete ad break (DN-8) before
+   *   invoking onNext. Games set false where Next cannot advance a level
+   *   (e.g. the daily challenge) so no ad precedes a no-op.
    */
   constructor(options) {
     this.container = options.container;
@@ -49,10 +54,14 @@ export class RetryOverlay {
     this.onWatchReplay = options.onWatchReplay || null;
     this.onUndo = options.onUndo || null;
 
+    // DN-8: the WIN overlay's Next action is the single ad-break point.
+    this.adBreakOnNext = options.adBreakOnNext !== false;
+
     this.element = null;
     this.isVisible = false;
     this.stats = null;
     this.resultType = null;
+    this.adPending = false;
 
     this.failureCount = this._loadFailureCount();
   }
@@ -147,6 +156,9 @@ export class RetryOverlay {
         }
         .mg-retry-overlay.mg-visible {
           transform: translateY(0);
+        }
+        .mg-retry-overlay.mg-ad-pending {
+          pointer-events: none;
         }
         .mg-retry-content {
           text-align: center;
@@ -411,6 +423,17 @@ export class RetryOverlay {
    * Handle button action
    */
   _handleAction(action) {
+    // Overlay input is blocked while an ad break is pending (plan EC-04): a
+    // second press during a pending ad must not queue a second advance.
+    if (this.adPending) return;
+
+    // DN-8: the WIN overlay's "Next Level" is the only ad-break point. HUD
+    // navigation and keyboard shortcuts reach onNext without this hook.
+    if (action === 'next' && this.resultType === ResultType.WIN && this.adBreakOnNext) {
+      this._nextWithAdBreak();
+      return;
+    }
+
     this.hide();
 
     switch (action) {
@@ -438,6 +461,28 @@ export class RetryOverlay {
         if (this.onUndo) this.onUndo();
         break;
     }
+  }
+
+  /**
+   * WIN-overlay "Next Level": await the level-complete ad break (DN-8) before
+   * the game's onNext. The overlay stays visible under the ad with input
+   * blocked; the facade resolves synchronously in the 'none' (site) build,
+   * adding no delay, and maps every SDK error/cooldown to a resolved result.
+   */
+  async _nextWithAdBreak() {
+    this.adPending = true;
+    if (this.element) this.element.classList.add('mg-ad-pending');
+    try {
+      await portal.adBreak('level-complete');
+    } catch {
+      // The facade resolves rather than rejects; keep the transition flowing.
+    } finally {
+      this.adPending = false;
+      if (this.element) this.element.classList.remove('mg-ad-pending');
+    }
+    this.resetFailureCount();
+    this.hide();
+    this.onNext();
   }
 
   /**

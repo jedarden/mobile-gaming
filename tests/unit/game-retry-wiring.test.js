@@ -79,7 +79,10 @@ describe('shared/retry.js wiring across all 13 games', () => {
       });
 
       it('shows the overlay on win with ResultType.WIN', () => {
-        expect(src).toMatch(/\.show\(\s*ResultType\.WIN/);
+        // Either a direct retryOverlay.show(ResultType.WIN, ...) or a game-side
+        // wrapper (water-sort: showRetryOverlay, which also stops portal
+        // gameplay before showing) counts as showing on win.
+        expect(src).toMatch(/\.show(RetryOverlay)?\(\s*(this\.)?ResultType\.WIN/);
       });
 
       it('wires onRetry and onNext callbacks into the overlay', () => {
@@ -101,7 +104,7 @@ describe('puzzle games that can dead-end wire the stuck flow', () => {
       const src = readGame(game);
 
       it('shows the overlay on dead-end with ResultType.STUCK', () => {
-        expect(src).toMatch(/\.show\(\s*ResultType\.STUCK/);
+        expect(src).toMatch(/\.show(RetryOverlay)?\(\s*(this\.)?ResultType\.STUCK/);
       });
 
       it('wires onUndo (Undo to last good state)', () => {

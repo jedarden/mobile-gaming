@@ -59,6 +59,11 @@ describe('game auto-discovery', () => {
       configFile: false,
       logLevel: 'silent',
       plugins: viteConfig.plugins,
+      // Mirror the site config's resolve block: the portal facade
+      // (src/portal/portal.js) is reachable from game entries through
+      // shared/retry.js, and its '@portal/adapter' import resolves to the
+      // 'none' adapter in the site build (vite.config.js resolve.alias).
+      resolve: viteConfig.resolve,
       build: {
         ...viteConfig.build,
         outDir: temporaryBuildDir,

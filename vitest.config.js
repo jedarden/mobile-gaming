@@ -5,6 +5,19 @@ import { fileURLToPath } from 'node:url';
 const setupFile = fileURLToPath(new URL('./tests/setup.js', import.meta.url));
 
 export default defineConfig({
+  resolve: {
+    alias: {
+      // Site-build parity with vite.config.js: the portal facade is reachable
+      // from real modules under test (shared/retry.js, game entries), so vitest
+      // must bind the same 'none' adapter behaviour the site build binds. The
+      // target is a re-export shim rather than adapters/none.js itself because
+      // vi.mock('@portal/adapter', ...) registers under the alias-resolved id —
+      // pointing at none.js would mock portal.js's own fallback adapter too.
+      // Portal tests that need a fake adapter override the shim with
+      // vi.mock('@portal/adapter', ..., { virtual: true }).
+      '@portal/adapter': fileURLToPath(new URL('./tests/helpers/portal-adapter-vitest.js', import.meta.url)),
+    },
+  },
   test: {
     include: ['tests/**/*.test.js'],
     environment: 'node',   // solvers are pure functions, no DOM needed

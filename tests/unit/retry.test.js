@@ -558,14 +558,17 @@ describe('button click events route through _attachButtonHandlers', () => {
     expect(onRetry).toHaveBeenCalledTimes(1);
   });
 
-  it('clicking the next button fires onNext (DOM click path via addEventListener)', () => {
+  it('clicking the next button fires onNext (DOM click path via addEventListener)', async () => {
     const onNext = vi.fn();
     const overlay = makeOverlay({ onNext });
     overlay.show(ResultType.WIN, {});
     const btn = overlay.element.querySelector('[data-action="next"]');
     expect(btn).not.toBeNull();
     btn.click();
-    expect(onNext).toHaveBeenCalledTimes(1);
+    // DN-8: a WIN overlay's Next awaits the level-complete ad break (the
+    // vitest none binding resolves 'unavailable' immediately) before onNext,
+    // so the callback lands on a later microtask.
+    await vi.waitFor(() => expect(onNext).toHaveBeenCalledTimes(1));
   });
 });
 

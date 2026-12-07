@@ -43,6 +43,7 @@ import { encodeState, decodeState, isStateHash } from '../../shared/state-url.js
 import { createSolveRecorder } from '../../shared/gameplay-share.js';
 import { setupPuzzleVisibilityHandler } from '../../shared/lifecycle.js';
 import { set as storageSet, get as storageGet } from '../../shared/storage.js';
+import * as portal from '../../portal/portal.js';
 
 // Game constants
 const GAME_ID = 'water-sort';
@@ -161,6 +162,9 @@ class WaterSortGame {
 
       // Start game
       this.startLevel(this.currentLevelIndex);
+
+      // The first level is rendered — the portal loading bracket closes (§6.5).
+      portal.loadingStop();
 
       // Hydrate the board from a shared puzzle link, if one was provided.
       if (shared) this.applySharedState(shared);
@@ -389,6 +393,10 @@ class WaterSortGame {
     ).size;
 
     announce(`Level ${index + 1}. ${colorCount} colors, ${level.tubes.length} tubes.`);
+
+    // Every level start/resume is gameplay to the portal (§6.5); the facade
+    // keeps the in-play flag the ad policy reads at the WIN → Next break.
+    portal.gameplayStart();
   }
 
   /**
@@ -403,6 +411,8 @@ class WaterSortGame {
       container: document.body,
       gameId: GAME_ID,
       levelIndex: index,
+      // The daily "Next" advances no level, so it is not an ad-break point.
+      adBreakOnNext: !this.isDailyMode,
       onRetry: () => this.restartLevel(),
       onNext: () => this.nextLevel(),
       onSkip: () => this.nextLevel(),
@@ -455,6 +465,16 @@ class WaterSortGame {
   restartLevel() {
     this.levelRetries = (this.levelRetries || 0) + 1;
     this.startLevel(this.currentLevelIndex);
+  }
+
+  /**
+   * Show the shared retry overlay for a finished level (WIN or STUCK).
+   * Opening any result overlay stops gameplay at the portal (§6.5); the
+   * facade's ad policy reads that state at the WIN → Next ad break.
+   */
+  showRetryOverlay(resultType, stats) {
+    portal.gameplayStop();
+    this.retryOverlay.show(resultType, stats);
   }
 
   updateHintButton() {
@@ -630,7 +650,7 @@ class WaterSortGame {
         hintUsage: this.hintSession?.level ?? 0,
       }, { won: false, daily: this.isDailyMode });
       // Auto-show the shared overlay in its stuck variant (Undo / Restart).
-      this.retryOverlay.show(ResultType.STUCK, { moves: this.state.moves });
+      this.showRetryOverlay(ResultType.STUCK, { moves: this.state.moves });
     }
 
     this.animating = false;
@@ -681,7 +701,7 @@ class WaterSortGame {
     const optimality = level.optimal
       ? Math.round(Math.min(100, (level.optimal / Math.max(1, this.state.moves)) * 100))
       : undefined;
-    this.retryOverlay.show(ResultType.WIN, {
+    this.showRetryOverlay(ResultType.WIN, {
       moves: this.state.moves,
       time: Math.round(solveTime / 1000),
       optimality,
@@ -723,6 +743,11 @@ class WaterSortGame {
   undo() {
     if (!this.history || !this.history.canUndo() || this.animating) return;
 
+    // Undoing out of a result overlay (the STUCK variant's Undo action) is a
+    // gameplay resume at the portal (§6.5). HUD and Ctrl+Z undos happen
+    // mid-play — status already 'playing' — and must not re-start an
+    // already-running session.
+    const resumingFromOverlay = this.state.status !== 'playing';
     const prevState = this.history.undo();
     if (prevState) {
       this.levelUndos = (this.levelUndos || 0) + 1;
@@ -731,6 +756,7 @@ class WaterSortGame {
       this.state.status = 'playing';
       this.updateUI();
       this.render();
+      if (resumingFromOverlay) portal.gameplayStart();
     }
   }
 
@@ -775,6 +801,10 @@ class WaterSortGame {
     document.getElementById('setting-motion').checked = settings.reducedMotion;
     document.getElementById('setting-color-blind').checked = settings.colorBlind;
 
+    // Menus stop gameplay at the portal (§6.5); the ad policy reads the
+    // in-play flag at the WIN → Next break.
+    portal.gameplayStop();
+
     this.settingsOverlay.classList.add('active');
     this.settingsOverlay.setAttribute('aria-hidden', 'false');
   }
@@ -785,6 +815,10 @@ class WaterSortGame {
   hideSettings() {
     this.settingsOverlay.classList.remove('active');
     this.settingsOverlay.setAttribute('aria-hidden', 'true');
+
+    // Back from the menu is gameplay again — unless a result overlay is still
+    // up, which already stopped gameplay and resumes via Next/Retry/Undo.
+    if (!this.retryOverlay?.isVisible) portal.gameplayStart();
   }
 
   /**
@@ -924,12 +958,17 @@ class WaterSortGame {
   }
 }
 
-// Initialize game on load
-document.addEventListener('DOMContentLoaded', () => {
+// Initialize game on load. The portal SDK init resolves before any other SDK
+// call (plan §6.5); loadingStart then brackets boot until the first level has
+// rendered (loadingStop in init()).
+document.addEventListener('DOMContentLoaded', async () => {
+  await portal.init();
+  portal.loadingStart();
+
   const game = new WaterSortGame();
   // Exposed for e2e tests (shareable-state round-trip).
   window.__wsGame = game;
-  game.init();
+  await game.init();
 });
 
 export { WaterSortGame };
