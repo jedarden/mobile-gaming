@@ -6,10 +6,11 @@
  */
 
 import { storage } from './storage.js';
-import { BLUISH_GREEN, BLUE, ORANGE, GRAY } from './colors.js';
+import { BLUISH_GREEN, BLUE, ORANGE, GRAY, REDDISH_PURPLE, VERMILION } from './colors.js';
 import { playSound } from './audio.js';
 import * as portal from '../portal/portal.js';
 import { shareUiAllowed } from '../portal/share-policy.js';
+import { renderRewardedOffer } from '../portal/rewarded.js';
 
 const STORAGE_KEY_PREFIX = 'failures:';
 
@@ -240,6 +241,25 @@ export class RetryOverlay {
         .mg-btn-row .mg-btn {
           flex: 1;
         }
+        .mg-rewarded-offer {
+          margin-top: 4px;
+        }
+        .mg-btn-rewarded {
+          background: ${REDDISH_PURPLE.hex};
+          color: white;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          gap: 8px;
+        }
+        .mg-rewarded-icon {
+          display: inline-flex;
+        }
+        .mg-rewarded-message {
+          margin-top: 8px;
+          font-size: 13px;
+          color: ${VERMILION.hex};
+        }
       </style>
       <div class="mg-retry-content">
         <div class="mg-retry-icon"></div>
@@ -287,6 +307,12 @@ export class RetryOverlay {
     }
 
     this._attachButtonHandlers();
+
+    // Rewarded hint-token offer (plan §3/DN-6). All gating — STUCK/FAIL
+    // placement, tokens < 3, daily cap, rewardedAvailable() — lives in
+    // portal/rewarded.js, so the WIN overlay keeps Next as the transition's
+    // only ad surface and the site build (no rewarded) renders nothing.
+    void renderRewardedOffer({ overlay: this, buttonsEl });
   }
 
   /**
@@ -474,21 +500,30 @@ export class RetryOverlay {
   }
 
   /**
+   * Block (or release) all overlay input while an ad is pending (EC-04):
+   * the WIN-overlay ad break and the rewarded offer share this so a press
+   * during a pending ad can never queue a second transition.
+   * @param {boolean} flag
+   */
+  setAdPending(flag) {
+    this.adPending = flag === true;
+    if (this.element) this.element.classList.toggle('mg-ad-pending', this.adPending);
+  }
+
+  /**
    * WIN-overlay "Next Level": await the level-complete ad break (DN-8) before
    * the game's onNext. The overlay stays visible under the ad with input
    * blocked; the facade resolves synchronously in the 'none' (site) build,
    * adding no delay, and maps every SDK error/cooldown to a resolved result.
    */
   async _nextWithAdBreak() {
-    this.adPending = true;
-    if (this.element) this.element.classList.add('mg-ad-pending');
+    this.setAdPending(true);
     try {
       await portal.adBreak('level-complete');
     } catch {
       // The facade resolves rather than rejects; keep the transition flowing.
     } finally {
-      this.adPending = false;
-      if (this.element) this.element.classList.remove('mg-ad-pending');
+      this.setAdPending(false);
     }
     this.resetFailureCount();
     this.hide();
