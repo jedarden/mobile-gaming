@@ -80,6 +80,14 @@ function flattenSrcOutput() {
 }
 
 export default defineConfig({
+  // DN-2: shared code imports the portal facade via '@portal/adapter'; the
+  // site build binds it to the inert none adapter. Portal builds rebind the
+  // same specifier in vite.portal.config.js.
+  resolve: {
+    alias: {
+      '@portal/adapter': resolve(__dirname, 'src/portal/adapters/none.js'),
+    },
+  },
   build: {
     // Phaser and Three.js are intentionally retained as shared vendor chunks.
     // The CI bundle gate enforces the 3,000KB total budget explicitly.

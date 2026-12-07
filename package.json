@@ -22,6 +22,7 @@
     "generate:icons": "node scripts/generate-icons.js",
     "generate:og": "node scripts/generate-og.js",
     "lint": "eslint src/",
+    "portal:build": "node scripts/portal-build.js",
     "portal:check": "node scripts/portal-check.js",
     "portal:package": "node scripts/portal-package.js"
   },
