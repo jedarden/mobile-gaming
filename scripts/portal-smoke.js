@@ -9,6 +9,7 @@ import { chromium } from '@playwright/test';
 import { build } from 'vite';
 import { createPortalConfig } from '../vite.portal.config.js';
 import { solve } from '../tests/solvers/water-sort-solver.js';
+import { canPour, checkWin, pour, isStuck } from '../src/games/water-sort/state.js';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 export const CRAZYGAMES_SCREENSHOT_VIEWPORTS = [
@@ -136,7 +137,84 @@ export function assessCallLog(log, { blockSdk = false, fake = false } = {}) {
   } else if (!fake && midgame.length !== 1) {
     errors.push(`expected one real SDK midgame request after level 3, saw ${midgame.length}`);
   }
+  // Rewarded transition (plan §5 Scenario 1 second half, DN-6): exactly one
+  // rewarded request, and it must be the session's LAST ad request — no
+  // midgame may share the transition that offered a rewarded ad.
+  const rewardedIndex = log.findIndex((entry) => entry.method === 'requestAd' && entry.args?.[0] === 'rewarded');
+  if (rewardedIndex >= 0) {
+    const rewardedCount = log.filter((entry) => entry.method === 'requestAd' && entry.args?.[0] === 'rewarded').length;
+    if (rewardedCount !== 1) errors.push(`expected one rewarded request, saw ${rewardedCount}`);
+    const midgameAfter = log.some((entry, index) =>
+      index > rewardedIndex && entry.method === 'requestAd' && entry.args?.[0] === 'midgame');
+    if (midgameAfter) errors.push('midgame requested on the rewarded transition');
+  }
   return errors;
+}
+
+/**
+ * Breadth-first search for the shortest dead-end (STUCK) move sequence from a
+ * plain state snapshot, using the real engine semantics from
+ * `src/games/water-sort/state.js`. Returns `[[from, to], ...]` or null when no
+ * dead end is reachable (or the budget is exhausted). Winning states are
+ * pruned: the goal is the STUCK result, never WIN.
+ */
+export function findStuckSequence(state, { maxExpansions = 200_000 } = {}) {
+  const key = (candidate) => JSON.stringify(candidate.tubes.map((tube) => tube.segments));
+  const start = {
+    tubes: state.tubes.map((tube) => ({ id: tube.id, segments: [...tube.segments] })),
+    maxSegments: state.maxSegments,
+  };
+  const seen = new Set([key(start)]);
+  let frontier = [{ state: start, path: [] }];
+  let expansions = 0;
+  while (frontier.length) {
+    const next = [];
+    for (const node of frontier) {
+      for (let from = 0; from < node.state.tubes.length; from += 1) {
+        for (let to = 0; to < node.state.tubes.length; to += 1) {
+          if (!canPour(node.state, from, to)) continue;
+          const poured = pour(node.state, from, to);
+          if (poured === node.state || checkWin(poured)) continue;
+          const stateKey = key(poured);
+          if (seen.has(stateKey)) continue;
+          seen.add(stateKey);
+          expansions += 1;
+          if (expansions > maxExpansions) return null;
+          const path = [...node.path, [from, to]];
+          if (isStuck(poured)) return path;
+          next.push({ state: poured, path });
+        }
+      }
+    }
+    frontier = next;
+  }
+  return null;
+}
+
+/**
+ * Grant-consistency rules for the rewarded offer (plan §3: the reward is
+ * granted only on the SDK's success signal). `sdkEvent` is the last SDK
+ * callback recorded for the rewarded request ('adFinished' | 'adError' |
+ * null when the SDK never reported), `result` the facade's recorded
+ * `ad_rewarded` telemetry result, tokens read before/after via the live game.
+ * Returns a list of human-readable problems; empty means consistent.
+ */
+export function evalRewardedGrant({ sdkEvent, result, tokensBefore, tokensAfter, rewardTokens = 3 }) {
+  const problems = [];
+  if (sdkEvent === 'adFinished') {
+    if (result !== 'granted') problems.push(`SDK adFinished but telemetry result is ${result}`);
+    if (tokensAfter !== tokensBefore + rewardTokens) {
+      problems.push(`SDK adFinished but tokens went ${tokensBefore} → ${tokensAfter} (expected +${rewardTokens})`);
+    }
+  } else {
+    // 'adError', or the SDK never reported a callback (local mode may leave
+    // the request unresolved) — nothing may be granted either way.
+    if (result === 'granted') problems.push(`grant recorded without SDK success (sdk event: ${sdkEvent ?? 'none'})`);
+    if (tokensAfter !== tokensBefore) {
+      problems.push(`tokens changed ${tokensBefore} → ${tokensAfter} without SDK success`);
+    }
+  }
+  return problems;
 }
 
 async function playLevel(page, index) {
@@ -162,6 +240,62 @@ async function playLevel(page, index) {
     return game?.state?.status === 'won' && game.retryOverlay?.isVisible && game.retryOverlay.resultType === 'win';
   }, null, { timeout: 15_000 });
   return moves.length;
+}
+
+/**
+ * rAF frame-rate sample during play (plan §12, report only). The default
+ * Playwright viewport (1280x720) matches the budget's reference condition.
+ */
+async function sampleFps(page, sampleMs = 1_000) {
+  return page.evaluate((duration) => new Promise((resolve) => {
+    let frames = 0;
+    const start = performance.now();
+    const tick = () => {
+      frames += 1;
+      const elapsed = performance.now() - start;
+      if (elapsed < duration) requestAnimationFrame(tick);
+      else resolve({ sampleMs: Math.round(elapsed), frames, median: Math.round((frames * 1_000) / elapsed) });
+    };
+    requestAnimationFrame(tick);
+  }), sampleMs);
+}
+
+function readHintTokens(page) {
+  // The game's own live balance: hints.js getHintTokens() through the hint
+  // session's `tokens` getter, storage backend included.
+  return page.evaluate(() => window.__wsGame?.hintSession?.tokens ?? null);
+}
+
+/**
+ * Spend one hint token through the real UI path: three clicks on the hint
+ * button run shared/hints.js showHint() to its third (token-cost) level, whose
+ * auto-play executes one solver-chosen pour. Waits until that pour has landed
+ * so a following level navigation can never race it.
+ */
+async function spendHintTokenViaUi(page) {
+  for (let click = 0; click < 3; click += 1) await page.locator('#btn-hint').click();
+  await page.waitForFunction(() => {
+    const game = window.__wsGame;
+    const session = game?.hintSession;
+    return session?.level === 3 && session.moves != null && !game.animating && game.state?.status === 'playing';
+  }, null, { timeout: 20_000 });
+  return readHintTokens(page);
+}
+
+async function hudNavigate(page, button, expectedIndex) {
+  await page.locator(`#${button}`).click();
+  await page.waitForFunction((wanted) => window.__wsGame?.currentLevelIndex === wanted &&
+    window.__wsGame.state?.status === 'playing' && !window.__wsGame.animating,
+  expectedIndex, { timeout: 15_000 });
+}
+
+async function readAnalytics(page) {
+  return page.evaluate(() => {
+    try {
+      return JSON.parse(localStorage.getItem('mg:global:analytics') || '[]')
+        .filter((event) => event.name && event.gameId === 'water-sort');
+    } catch { return []; }
+  });
 }
 
 async function run(args) {
@@ -203,6 +337,20 @@ async function run(args) {
   const viewportChecks = [];
   let sdkEnvironment = null;
   let navigationStarted = 0;
+  let fps = null;
+  let rewarded = null;
+  const realSdkPath = args.portal === 'crazygames' && !args.adapter && !args.blockSdk;
+  // Scenario ledger (plan §5 Scenario 1): status reflects every half that
+  // ran; 'skipped' halves (fake adapter / blocked SDK) never fail the run.
+  const scenarios = {
+    S1: {
+      status: 'fail',
+      halves: {
+        lifecycleMidgame: 'fail',
+        rewardedOffer: realSdkPath ? 'fail' : 'skipped',
+      },
+    },
+  };
   try {
     await new Promise((ok, fail) => server.once('error', fail).listen(0, ok));
     const launch = { headless: true };
@@ -231,6 +379,13 @@ async function run(args) {
     }
     await page.waitForFunction(() => window.__wsGame?.state?.status === 'playing', null, { timeout: 15_000 });
     timings.bootMs = Date.now() - started;
+    // Time to the first gameplayStart (plan §12 "time to gameplayStart/gameReady",
+    // report only): the smoke runs without the budget's throttle profile, so this
+    // is a reference sample, never a gate.
+    await page.waitForFunction(() => (window.__mgPortalLog ?? []).some((entry) => entry.method === 'gameplayStart'),
+      null, { timeout: 15_000 });
+    timings.readyMs = Date.now() - navigationStarted;
+    fps = await sampleFps(page);
     if (args.screenshots) {
       const screenshotDir = join(ROOT, 'test-results', 'portal-smoke', `${args.game}-${args.portal}`);
       mkdirSync(screenshotDir, { recursive: true });
@@ -265,9 +420,21 @@ async function run(args) {
         const sdk = window.CrazyGames?.SDK;
         if (typeof sdk?.ad?.requestAd !== 'function') return { hooked: false, environment: sdk?.environment ?? null };
         const original = sdk.ad.requestAd;
-        sdk.ad.requestAd = function (...args) {
-          window.__mgPortalLog.push({ method: 'requestAd', args: [args[0]], source: 'sdk' });
-          return original.apply(this, args);
+        sdk.ad.requestAd = function (kind, callbacks) {
+          window.__mgPortalLog.push({ method: 'requestAd', args: [kind], source: 'sdk' });
+          // Also record which callback the SDK actually reports, so the smoke
+          // can prove a reward is granted only on the SDK's success signal.
+          const wrapped = {};
+          for (const event of ['adStarted', 'adFinished', 'adError']) {
+            const handler = callbacks?.[event];
+            wrapped[event] = (...eventArgs) => {
+              window.__mgPortalLog.push({
+                method: 'sdkAdEvent', args: [kind, event, eventArgs.length ? eventArgs[0] : null], source: 'sdk',
+              });
+              return handler?.apply(callbacks, eventArgs);
+            };
+          }
+          return original.call(this, kind, wrapped);
         };
         return { hooked: sdk.ad.requestAd !== original, environment: sdk.environment ?? null };
       });
@@ -277,6 +444,10 @@ async function run(args) {
     }
     for (let index = 0; index < (args.blockSdk ? 2 : 3); index += 1) {
       const moves = await playLevel(page, index);
+      // DN-6: the WIN overlay never carries the rewarded offer — Next stays
+      // that transition's single ad surface.
+      const offerOnWin = await page.locator('.mg-retry-overlay.mg-visible [data-portal-rewarded]').count();
+      if (offerOnWin) throw new Error(`rewarded offer rendered on the level ${index + 1} WIN overlay`);
       const before = await page.evaluate(() => window.__mgPortalLog.filter((entry) => entry.method === 'requestAd').length);
       if (before) throw new Error(`midgame request before level ${index + 1} Next`);
       await page.locator('.mg-retry-overlay.mg-visible [data-action="next"]').click();
@@ -308,11 +479,120 @@ async function run(args) {
     }
     if (problems.length) throw new Error(problems.join('; '));
     if (args.blockSdk && timings.fallbackMs > 5_000) throw new Error(`fallback took ${timings.fallbackMs} ms`);
+    scenarios.S1.halves.lifecycleMidgame = 'pass';
+
+    if (realSdkPath) {
+      // ── Scenario 1, second half: the rewarded offer on the STUCK overlay ──
+      // A fresh player holds the daily allowance (src/shared/hints.js
+      // TOKENS_PER_DAY = 5). Spend down below the offer gate
+      // (src/portal/rewarded.js REWARD_TOKENS = 3) through the real hint UI:
+      // each level load pays at most one token (showHint's third level), so
+      // the spend walks HUD-next across three loads, then HUD-prev back to
+      // level 5 — the earliest level whose pristine board can dead-end.
+      let tokens = await readHintTokens(page);
+      if (tokens !== 5) throw new Error(`expected the fresh daily hint balance of 5 (TOKENS_PER_DAY), saw ${tokens}`);
+      const tokenSpends = [];
+      for (const [button, target] of [[null, 3], ['btn-next', 4], ['btn-next', 5]]) {
+        if (button) await hudNavigate(page, button, target);
+        tokens = await spendHintTokenViaUi(page);
+        tokenSpends.push({ levelIndex: target, tokensLeft: tokens });
+      }
+      if (tokens >= 3) throw new Error(`hint tokens never dropped below 3, stuck at ${tokens}`);
+      await hudNavigate(page, 'btn-prev', 4);
+
+      // Drive the real engine into its STUCK result via a shortest dead-end
+      // sequence searched with the same pour rules the game runs.
+      const stuckState = await page.evaluate(() => ({
+        tubes: window.__wsGame.state.tubes.map((tube) => ({ id: tube.id, segments: [...tube.segments] })),
+        maxSegments: window.__wsGame.state.maxSegments,
+      }));
+      const stuckSequence = findStuckSequence(stuckState);
+      if (!stuckSequence?.length) throw new Error('no dead-end sequence is reachable from the level 5 board');
+      for (const [from, to] of stuckSequence) {
+        await page.evaluate(([source, destination]) => {
+          window.__wsGame.handleTubeTap(source);
+          window.__wsGame.handleTubeTap(destination);
+        }, [from, to]);
+        await page.waitForFunction(() => !window.__wsGame.animating, null, { timeout: 15_000 });
+      }
+      await page.waitForFunction(() => {
+        const game = window.__wsGame;
+        return game?.state?.status === 'stuck' && game.retryOverlay?.isVisible &&
+          game.retryOverlay.resultType === 'stuck';
+      }, null, { timeout: 15_000 });
+
+      // Water Sort has no FAIL result: its overlay shows the STUCK variant,
+      // which is the only surface that may render the offer (DN-6).
+      const offer = page.locator('.mg-retry-overlay.mg-visible [data-portal-rewarded]');
+      await offer.waitFor({ state: 'visible', timeout: 10_000 });
+      for (const action of ['watch', 'decline']) {
+        const button = page.locator(`[data-portal-rewarded-action="${action}"]`);
+        if (!await button.isVisible()) throw new Error(`rewarded offer is missing its ${action} button`);
+      }
+      const offerEvents = await readAnalytics(page);
+      if (!offerEvents.some((event) => event.name === 'ad_rewarded_offer')) {
+        throw new Error('offer shown but no ad_rewarded_offer funnel event');
+      }
+
+      const tokensBeforeWatch = await readHintTokens(page);
+      await page.locator('[data-portal-rewarded-action="watch"]').click();
+      // Resolution signal: the facade's ad_rewarded telemetry, emitted when
+      // the SDK promise settles — including the facade's 30 s ad watchdog,
+      // hence the 45 s ceiling.
+      await page.waitForFunction(() => {
+        try {
+          return JSON.parse(localStorage.getItem('mg:global:analytics') || '[]')
+            .some((event) => event.name === 'ad_rewarded' && event.props?.placement === 'hint-tokens');
+        } catch { return false; }
+      }, null, { timeout: 45_000 });
+
+      callLog = await page.evaluate(() => window.__mgPortalLog ?? []);
+      events = await readAnalytics(page);
+      const rewardedEvents = callLog.filter((entry) => entry.method === 'requestAd' && entry.args?.[0] === 'rewarded');
+      if (rewardedEvents.length !== 1) {
+        throw new Error(`expected exactly one requestAd('rewarded'), saw ${rewardedEvents.length}`);
+      }
+      const sdkEvent = [...callLog].reverse()
+        .find((entry) => entry.method === 'sdkAdEvent' && entry.args?.[0] === 'rewarded')?.args?.[1] ?? null;
+      const tokensAfter = await readHintTokens(page);
+      const rewardedResult = events.find((event) => event.name === 'ad_rewarded' && event.props?.placement === 'hint-tokens')
+        ?.props?.result ?? null;
+      const grantProblems = evalRewardedGrant({ sdkEvent, result: rewardedResult, tokensBefore: tokensBeforeWatch, tokensAfter });
+      if (grantProblems.length) throw new Error(grantProblems.join('; '));
+      const rewardedProblems = assessCallLog(callLog, { blockSdk: args.blockSdk, fake: !!args.adapter });
+      if (rewardedProblems.length) throw new Error(rewardedProblems.join('; '));
+      // In CrazyGames local mode record what the SDK actually reported; the
+      // grant rules above already force tokens to follow that signal.
+      rewarded = {
+        level: 5,
+        deadEndSequence: stuckSequence,
+        tokenSpends,
+        tokensBeforeWatch,
+        tokensAfter,
+        sdkEvent,
+        result: rewardedResult,
+        granted: sdkEvent === 'adFinished',
+      };
+      scenarios.S1.halves.rewardedOffer = 'pass';
+    }
+
+    scenarios.S1.status = Object.values(scenarios.S1.halves)
+      .every((half) => half === 'pass' || half === 'skipped') ? 'pass' : 'fail';
     exit = 0;
   } catch (cause) {
     error = cause.message;
-    if (page && !callLog.length) {
+    scenarios.S1.status = 'fail';
+    if (page && (!callLog.length || (realSdkPath && rewarded === null))) {
       try { callLog = await page.evaluate(() => window.__mgPortalLog ?? []); } catch { /* page unavailable */ }
+    }
+    if (realSdkPath && rewarded === null) {
+      // Salvage what the SDK reported for diagnosis when the rewarded half
+      // failed before its own result was recorded.
+      rewarded = {
+        sdkEvent: [...callLog].reverse()
+          .find((entry) => entry.method === 'sdkAdEvent' && entry.args?.[0] === 'rewarded')?.args?.[1] ?? null,
+        granted: null,
+      };
     }
     if (!args.blockSdk && !args.adapter && (sdkResponse === null || sdkResponse >= 400) &&
         /Timeout|timed out|SDK|Navigation/i.test(error)) exit = 2;
@@ -331,6 +611,7 @@ async function run(args) {
   }
   return { exit, error, bundle: relative(ROOT, bundle), artifactDir, harPath,
     harHosts: hosts, sdkResponse, sdkEnvironment, callLog, events, levelResults,
+    scenarios, rewarded, fps,
     screenshots, viewportChecks, console: consoleOutput, requestFailures, timings };
 }
 
@@ -343,6 +624,10 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     if (args.json) console.log(JSON.stringify(result));
     else {
       console.log(`portal-smoke: ${result.exit === 0 ? 'PASS' : 'FAIL'} ${args.game}/${args.portal}`);
+      if (result.scenarios?.S1) {
+        const halves = result.scenarios.S1.halves;
+        console.log(`S1: ${result.scenarios.S1.status} (midgame: ${halves.lifecycleMidgame}, rewarded: ${halves.rewardedOffer})`);
+      }
       if (result.error) console.error(`portal-smoke: ${result.error}`);
       if (result.harPath) console.log(`HAR: ${result.harPath}`);
       if (result.screenshots?.length) {
