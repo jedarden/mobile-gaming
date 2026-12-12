@@ -17,7 +17,7 @@
 import { readFileSync, readdirSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
-import { execSync } from 'child_process';
+import { gzipSync } from 'zlib';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const distDir = join(__dirname, '..', 'dist');
@@ -49,23 +49,51 @@ const GAMES_3D = [
   'makeover-run',
 ];
 
-// Shared chunks that are included in each game's bundle
-// These are extracted by Vite and loaded by each entry point
-const SHARED_CHUNKS = {
-  phaser: 'phaser',
-  three: 'three-setup',
-};
-
 /**
  * Get gzipped size of a file in KB
  */
 function getGzipSize(filePath) {
   try {
-    const output = execSync(`gzip -c "${filePath}" | wc -c`, { encoding: 'utf8' });
-    return parseInt(output.trim()) / 1024; // bytes to KB
+    return gzipSync(readFileSync(filePath)).length / 1024; // bytes to KB
   } catch (err) {
     return null;
   }
+}
+
+function getAttribute(tag, attribute) {
+  const match = tag.match(new RegExp(`\\b${attribute}\\s*=\\s*["']([^"']+)["']`, 'i'));
+  return match?.[1] ?? null;
+}
+
+/**
+ * Read the JavaScript files Vite marks as part of an entry's initial graph.
+ *
+ * Vite emits the entry module as a script and its eagerly loaded dependencies
+ * as modulepreload links. The references are deduplicated because a dependency
+ * can be present in both sets in hand-authored or older generated HTML.
+ */
+export function getInitialJsReferences(html) {
+  const references = [];
+  const seen = new Set();
+  const addReference = (reference) => {
+    if (!reference || seen.has(reference)) return;
+    if (!reference.split(/[?#]/, 1)[0].endsWith('.js')) return;
+    seen.add(reference);
+    references.push(reference);
+  };
+
+  for (const match of html.matchAll(/<script\b[^>]*>/gi)) {
+    addReference(getAttribute(match[0], 'src'));
+  }
+
+  for (const match of html.matchAll(/<link\b[^>]*>/gi)) {
+    const tag = match[0];
+    if (getAttribute(tag, 'rel')?.toLowerCase() === 'modulepreload') {
+      addReference(getAttribute(tag, 'href'));
+    }
+  }
+
+  return references;
 }
 
 /**
@@ -79,13 +107,7 @@ function getEntryChunks() {
     const htmlPath = join(distDir, game, 'index.html');
     try {
       const html = readFileSync(htmlPath, 'utf8');
-      // Find all <script src="..."> tags
-      const scriptMatches = html.matchAll(/<script[^>]*src="([^"]+)"/g);
-      const scripts = [];
-      for (const match of scriptMatches) {
-        scripts.push(match[1]);
-      }
-      entries[game] = scripts;
+      entries[game] = getInitialJsReferences(html);
     } catch (err) {
       console.error(`Failed to read ${htmlPath}: ${err.message}`);
       process.exit(1);
@@ -96,12 +118,7 @@ function getEntryChunks() {
   const hubPath = join(distDir, 'hub', 'index.html');
   try {
     const html = readFileSync(hubPath, 'utf8');
-    const scriptMatches = html.matchAll(/<script[^>]*src="([^"]+)"/g);
-    const scripts = [];
-    for (const match of scriptMatches) {
-      scripts.push(match[1]);
-    }
-    entries.hub = scripts;
+    entries.hub = getInitialJsReferences(html);
   } catch (err) {
     // Hub may not exist in all builds
   }
@@ -154,58 +171,22 @@ function getTotalJsSize() {
 }
 
 /**
- * Determine if a game is 2D or 3D based on which shared chunks it references
- */
-function getGameType(scripts) {
-  for (const script of scripts) {
-    if (script.includes(SHARED_CHUNKS.phaser)) {
-      return '2D';
-    }
-    if (script.includes(SHARED_CHUNKS.three)) {
-      return '3D';
-    }
-  }
-  // Default to checking known game lists
-  return null;
-}
-
-/**
- * Find shared chunk filename by pattern
- */
-function findSharedChunk(assetSizes, pattern) {
-  for (const filename in assetSizes) {
-    if (filename.toLowerCase().includes(pattern)) {
-      return { filename, size: assetSizes[filename] };
-    }
-  }
-  return null;
-}
-
-/**
  * Calculate total bundle size for an entry point
- * Includes both entry-specific chunks and shared dependencies (Phaser/Three.js)
+ * from the deduplicated JavaScript files in its initial module graph.
  */
-function calculateBundleSize(entryScripts, assetSizes, is2D) {
+export function calculateBundleSize(entryScripts, assetSizes) {
   let total = 0;
   const details = [];
+  const seenFiles = new Set();
 
-  // Add entry-specific scripts
   for (const script of entryScripts) {
     // Extract filename from path (e.g., "../assets/game-abc123.js" -> "game-abc123.js")
-    const filename = script.split('/').pop();
-    if (filename && assetSizes[filename]) {
+    const filename = script.split(/[?#]/, 1)[0].split('/').pop();
+    if (filename && !seenFiles.has(filename) && assetSizes[filename] !== undefined) {
+      seenFiles.add(filename);
       total += assetSizes[filename];
       details.push({ filename, size: assetSizes[filename] });
     }
-  }
-
-  // Add shared chunks (Phaser for 2D, Three.js for 3D)
-  // These are loaded by the entry scripts and count toward the total bundle size
-  const sharedPattern = is2D ? SHARED_CHUNKS.phaser : SHARED_CHUNKS.three;
-  const sharedChunk = findSharedChunk(assetSizes, sharedPattern);
-  if (sharedChunk) {
-    total += sharedChunk.size;
-    details.push({ filename: `${sharedChunk.filename} (shared)`, size: sharedChunk.size });
   }
 
   return { total, details };
@@ -242,7 +223,7 @@ function checkBundleSizes() {
     }
 
     const is2D = GAMES_2D.includes(game);
-    const { total, details } = calculateBundleSize(scripts, assetSizes, is2D);
+    const { total, details } = calculateBundleSize(scripts, assetSizes);
     const budget = is2D ? BUDGET_2D : BUDGET_3D;
     const type = is2D ? '2D' : '3D';
 
@@ -262,14 +243,19 @@ function checkBundleSizes() {
   }
 
   // Print results
-  console.log('\n📊 Bundle Size Report\n');
+  console.log('\n📊 Initial JavaScript Bundle Size Report (gzip)\n');
 
   for (const result of results) {
     const status = result.passed ? '✅' : '❌';
     const overBudget = result.total > result.budget
       ? ` (${(result.total - result.budget).toFixed(1)}KB over)`
       : '';
-    console.log(`${status} ${result.game.padEnd(20)} ${result.type}  ${result.total.toFixed(1).padStart(6)}KB / ${result.budget}KB${overBudget}`);
+    const vendorFiles = result.details
+      .filter(({ filename }) => /(?:phaser|three-setup)/i.test(filename))
+      .map(({ filename }) => filename)
+      .join(', ');
+    const vendorSummary = vendorFiles ? `; includes ${vendorFiles}` : '';
+    console.log(`${status} ${result.game.padEnd(20)} ${result.type}  ${result.total.toFixed(1).padStart(6)}KB / ${result.budget}KB${overBudget} (${result.details.length} JS assets${vendorSummary})`);
 
     // Show breakdown if verbose or if it failed
     if (!result.passed) {
@@ -297,5 +283,8 @@ function checkBundleSizes() {
   console.log('\n✅ All bundle sizes within budget!\n');
 }
 
-// Run the check
-checkBundleSizes();
+// Run the check when invoked as a CLI, while keeping the graph helpers
+// importable by focused unit tests.
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  checkBundleSizes();
+}
