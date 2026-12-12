@@ -117,7 +117,8 @@ mobile-gaming/
 - **Daily-challenge coverage** runs as part of `npm test`, including seeded
   generation and completion wiring across the supported games
 - **Bundle size enforcement**: 3000KB total generated JS (including vendor
-  chunks), with a 500KB gzipped initial-JS budget per game; 150KB CSS budget
+  chunks), with a 500KB gzipped initial-JS budget per game; 150KB CSS budget —
+  all asserted by `npm run test:bundle-size` in the CI build step
 - **Level validation** (`scripts/validate-levels.js`): two phases. Phase 1
   schema-validates **every** committed level file in `levels/` against its
   game's schema. Phase 2 generator validation generates N levels per game per

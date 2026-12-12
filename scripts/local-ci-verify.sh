@@ -6,7 +6,7 @@
 # `git archive` of the given ref (default HEAD — never the working tree),
 # then run every CI gate stage inside it, mirroring the mobile-gaming-ci
 # Argo WorkflowTemplate (lint + scaffold checks, unit + level validation,
-# build + both bundle budgets, Chromium E2E smoke).
+# build + the shared bundle-budget gate, Chromium E2E smoke).
 #
 # Behaviour:
 #   * stops at the first stage that exits nonzero;
@@ -142,19 +142,10 @@ stage_levels() { npm run test:levels -- --count 5; }
 
 stage_build() { npm run build; }
 
+# The Argo build step's budget gate: the shared checker enforces the
+# documented budgets (3000KB total JS incl. vendor chunks, 500KB gzipped
+# initial JS per game, 150KB total CSS) so CI and local runs never drift.
 stage_bundle_size() { npm run test:bundle-size; }
-
-# The Argo build step's raw-byte guard: total generated JS <= 3000KB,
-# CSS <= 150KB (apparent bytes, dist/assets).
-stage_bundle_raw_budget() {
-  set -e
-  local js_size css_size
-  js_size=$(du -sb dist/assets/*.js 2>/dev/null | awk '{sum+=$1} END {print sum+0}')
-  css_size=$(du -sb dist/assets/*.css 2>/dev/null | awk '{sum+=$1} END {print sum+0}')
-  echo "JS: $((js_size / 1024))KB (budget 3000KB)  CSS: $((css_size / 1024))KB (budget 150KB)"
-  [ "$js_size" -le $((3000 * 1024)) ] || { echo "ERROR: JS bundle exceeds 3000KB"; exit 1; }
-  [ "$css_size" -le $((150 * 1024)) ] || { echo "ERROR: CSS bundle exceeds 150KB"; exit 1; }
-}
 
 stage_playwright_install() { npx playwright install chromium; }
 
@@ -167,7 +158,6 @@ run_stage unit               "npm test"                                         
 run_stage levels             "npm run test:levels -- --count 5"                      stage_levels              || finish
 run_stage build              "npm run build"                                         stage_build               || finish
 run_stage bundle-size        "npm run test:bundle-size"                              stage_bundle_size         || finish
-run_stage bundle-raw-budget  "argo raw-byte bundle guard"                            stage_bundle_raw_budget   || finish
 run_stage playwright-install "npx playwright install chromium"                       stage_playwright_install  || finish
 run_stage e2e                "PLAYWRIGHT_TEST_PORT=$E2E_PORT npm run test:e2e"       stage_e2e                 || finish
 

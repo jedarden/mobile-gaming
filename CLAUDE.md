@@ -24,7 +24,10 @@ npm run test:e2e          # Playwright E2E (chromium)
 
 Bundle size budget enforced by CI: 3,000KB total generated JavaScript
 (including Phaser and Three.js vendor chunks), with a 500KB gzipped initial
-JavaScript budget per game. CSS remains limited to 100KB.
+JavaScript budget per game. CSS remains limited to 150KB. All three budgets
+are asserted by one script — `npm run test:bundle-size`
+(`scripts/check-bundle-size.js`) — which the CI build step, the local CI
+mirror, and the definition-of-done verifier all invoke.
 
 ## CI — Argo Workflows on ardenone-cluster (`ci` namespace) only. GitHub Actions are disabled.
 

@@ -1,13 +1,18 @@
 #!/usr/bin/env node
 
 /**
- * Bundle size CI gate
+ * Bundle size CI gate — the single bundle-budget assertion for this repo.
  *
- * Enforces JavaScript bundle size limits:
+ * The CI build step (mobile-gaming-ci WorkflowTemplate), the local CI mirror
+ * (scripts/local-ci-verify.sh) and the definition-of-done verifier all run
+ * this script (`npm run test:bundle-size`) so every surface enforces the same
+ * documented thresholds:
  * - Total generated JavaScript: ≤3,000KB uncompressed
  * - Each game's initial JavaScript: ≤500KB gzipped
+ * - Total generated CSS: ≤150KB uncompressed
  *
- * The total budget includes shared Phaser and Three.js vendor chunks. The
+ * The total JavaScript budget includes the shared Phaser and Three.js vendor
+ * chunks Rollup emits automatically for the 2D and 3D game groups. The
  * per-entry budget protects page-load size while allowing those framework
  * chunks to remain shared and independently cacheable.
  *
@@ -22,12 +27,18 @@ import { gzipSync } from 'zlib';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const distDir = join(__dirname, '..', 'dist');
 
-// Per-entry bundle budgets (KB, gzipped)
-const BUDGET_2D = 500;
-const BUDGET_3D = 500;
-
-// Total generated JavaScript budget (KB, uncompressed, using 1024-byte KB)
-const TOTAL_JS_BUDGET = 3000;
+// Documented budgets (KB). Exported so the unit tests can pin the thresholds
+// that CLAUDE.md, README.md and docs/ci-baseline-expectations.md promise.
+export const BUDGETS = {
+  // Total generated JavaScript (uncompressed, 1024-byte KB), including the
+  // shared Phaser/Three.js vendor chunks.
+  totalJsKb: 3000,
+  // Each game's initial JavaScript: the entry module plus its eagerly loaded
+  // modulepreload graph (gzipped).
+  initialGzipKb: 500,
+  // Total generated CSS (uncompressed).
+  cssKb: 150,
+};
 
 // 2D games use Phaser, 3D games use Three.js
 const GAMES_2D = [
@@ -151,15 +162,15 @@ function getAssetSizes() {
 }
 
 /**
- * Calculate the total uncompressed size of generated JavaScript assets.
+ * Calculate the total uncompressed size of generated assets with the given
+ * extension (e.g. '.js' or '.css') in dist/assets.
  */
-function getTotalJsSize() {
-  const assetsDir = join(distDir, 'assets');
+export function getTotalSize(assetsDir, extension) {
   let totalBytes = 0;
 
   try {
     for (const file of readdirSync(assetsDir)) {
-      if (file.endsWith('.js')) {
+      if (file.endsWith(extension)) {
         totalBytes += readFileSync(join(assetsDir, file)).length;
       }
     }
@@ -168,6 +179,38 @@ function getTotalJsSize() {
   }
 
   return totalBytes / 1024;
+}
+
+/**
+ * Calculate the total uncompressed size of generated JavaScript assets.
+ */
+function getTotalJsSize() {
+  return getTotalSize(join(distDir, 'assets'), '.js');
+}
+
+/**
+ * Calculate the total uncompressed size of generated CSS assets, plus the
+ * per-file sizes needed to make a failure actionable.
+ */
+function getCssTotals() {
+  const assetsDir = join(distDir, 'assets');
+  const files = [];
+
+  try {
+    for (const file of readdirSync(assetsDir)) {
+      if (file.endsWith('.css')) {
+        files.push({
+          filename: file,
+          size: readFileSync(join(assetsDir, file)).length / 1024,
+        });
+      }
+    }
+  } catch (err) {
+    return { total: null, files: [] };
+  }
+
+  const total = files.reduce((sum, { size }) => sum + size, 0);
+  return { total, files };
 }
 
 /**
@@ -199,19 +242,38 @@ function checkBundleSizes() {
   const entryChunks = getEntryChunks();
   const assetSizes = getAssetSizes();
   const totalJsSize = getTotalJsSize();
+  const css = getCssTotals();
 
-  let failures = [];
+  const failures = [];
   const results = [];
 
   if (totalJsSize === null) {
     console.error('Failed to calculate total JavaScript bundle size');
     process.exit(1);
   }
+  if (css.total === null) {
+    console.error('Failed to calculate total CSS bundle size');
+    process.exit(1);
+  }
 
-  const totalJsPassed = totalJsSize <= TOTAL_JS_BUDGET;
-  console.log(`\n📦 Total JavaScript: ${totalJsSize.toFixed(1)}KB / ${TOTAL_JS_BUDGET}KB${totalJsPassed ? '' : ` (${(totalJsSize - TOTAL_JS_BUDGET).toFixed(1)}KB over)`}`);
+  const totalJsPassed = totalJsSize <= BUDGETS.totalJsKb;
+  console.log(`\n📦 Total JavaScript: ${totalJsSize.toFixed(1)}KB / ${BUDGETS.totalJsKb}KB${totalJsPassed ? '' : ` (${(totalJsSize - BUDGETS.totalJsKb).toFixed(1)}KB over)`}`);
   if (!totalJsPassed) {
-    failures.push({ game: 'total JavaScript', total: totalJsSize, budget: TOTAL_JS_BUDGET });
+    failures.push({
+      label: 'total generated JavaScript (uncompressed)',
+      total: totalJsSize,
+      budget: BUDGETS.totalJsKb,
+    });
+  }
+
+  const cssPassed = css.total <= BUDGETS.cssKb;
+  console.log(`🎨 Total CSS: ${css.total.toFixed(1)}KB / ${BUDGETS.cssKb}KB${cssPassed ? '' : ` (${(css.total - BUDGETS.cssKb).toFixed(1)}KB over)`}`);
+  if (!cssPassed) {
+    failures.push({
+      label: 'total generated CSS (uncompressed)',
+      total: css.total,
+      budget: BUDGETS.cssKb,
+    });
   }
 
   // Check each game
@@ -224,7 +286,7 @@ function checkBundleSizes() {
 
     const is2D = GAMES_2D.includes(game);
     const { total, details } = calculateBundleSize(scripts, assetSizes);
-    const budget = is2D ? BUDGET_2D : BUDGET_3D;
+    const budget = BUDGETS.initialGzipKb;
     const type = is2D ? '2D' : '3D';
 
     const passed = total <= budget;
@@ -238,7 +300,12 @@ function checkBundleSizes() {
     });
 
     if (!passed) {
-      failures.push({ game, total, budget });
+      failures.push({
+        label: `initial gzip JavaScript for ${game} (${type})`,
+        total,
+        budget,
+        details,
+      });
     }
   }
 
@@ -265,12 +332,21 @@ function checkBundleSizes() {
     }
   }
 
+  // CSS failure breakdown: name the heaviest stylesheets so the offender is
+  // identifiable without rerunning anything.
+  if (!cssPassed) {
+    console.log('\n❌ CSS breakdown (heaviest first)');
+    for (const { filename, size } of [...css.files].sort((a, b) => b.size - a.size).slice(0, 5)) {
+      console.log(`   └─ ${filename.padEnd(35)} ${size.toFixed(1).padStart(6)}KB`);
+    }
+  }
+
   // Exit with error if any failures
   if (failures.length > 0) {
-    console.log('\n❌ Bundle size check failed!\n');
-    console.log('The following games exceed their budget:');
+    console.log(`\n❌ Bundle size check failed — ${failures.length} budget(s) exceeded:\n`);
     for (const failure of failures) {
-      console.log(`  - ${failure.game}: ${failure.total.toFixed(1)}KB / ${failure.budget}KB`);
+      const over = failure.total - failure.budget;
+      console.log(`  - ${failure.label}: ${failure.total.toFixed(1)}KB / ${failure.budget}KB (${over.toFixed(1)}KB over)`);
     }
     console.log('\nTips to reduce bundle size:');
     console.log('  - Use dynamic import() for code-splitting');

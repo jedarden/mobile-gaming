@@ -114,9 +114,12 @@ The CI enforces bundle size limits to prevent code bloat:
 | Bundle Type | Budget | Status |
 |-------------|--------|--------|
 | JavaScript | ≤ 3,000KB total generated (including vendor chunks); ≤500KB gzipped per game | Enforced |
-| CSS | ≤ 100KB | Enforced |
+| CSS | ≤ 150KB | Enforced |
 
 **Budget enforcement:**
+- All three budgets are asserted by one script: `npm run test:bundle-size`
+  (`scripts/check-bundle-size.js`). The CI build step invokes it directly, so
+  CI and local runs use the same thresholds.
 - Build step fails if bundle exceeds budget
 - Percentage over budget is reported in error
 - Shared Phaser and Three.js vendor chunks count toward the total budget
