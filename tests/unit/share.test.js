@@ -117,6 +117,36 @@ describe('share', () => {
       const mod = await import('../../src/shared/share.js');
       expect(mod.hasWebShareSupport()).toBe(false);
     });
+
+    it('isolates an unsupported reload and restores a fresh supported navigator', async () => {
+      const supportedNavigator = mockNavigator;
+      const unsupportedNavigator = {
+        ...supportedNavigator,
+        share: undefined,
+        canShare: undefined
+      };
+
+      vi.stubGlobal('navigator', unsupportedNavigator);
+      vi.resetModules();
+      const unsupportedModule = await import('../../src/shared/share.js');
+
+      expect(unsupportedModule.hasWebShareSupport()).toBe(false);
+      expect(unsupportedModule.hasFileShareSupport()).toBe(false);
+      await expect(unsupportedModule.shareViaWebAPI({ title: 'Unsupported' }))
+        .resolves.toBe(false);
+
+      vi.unstubAllGlobals();
+      expect(globalThis.navigator).not.toBe(unsupportedNavigator);
+
+      shareModule = await getFreshModule();
+      expect(mockNavigator).not.toBe(supportedNavigator);
+      expect(shareModule.hasWebShareSupport()).toBe(true);
+      await expect(shareModule.shareViaWebAPI({ title: 'Supported' }))
+        .resolves.toBe(true);
+      expect(mockNavigator.share).toHaveBeenCalledWith(
+        expect.objectContaining({ title: 'Supported' })
+      );
+    });
   });
 
   describe('hasFileShareSupport', () => {
