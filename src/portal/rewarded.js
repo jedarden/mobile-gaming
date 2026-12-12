@@ -31,6 +31,7 @@ import * as portal from './portal.js';
 import { addHintTokens, getHintTokens } from '../shared/hints.js';
 import { storage } from '../shared/storage.js';
 import { REWARDED_GRANTS_KEY } from './storage-backend.js';
+import * as telemetry from './telemetry.js';
 
 /** Tokens one successful rewarded ad grants (plan §4: "+3 hint tokens"). */
 export const REWARD_TOKENS = 3;
@@ -68,11 +69,11 @@ let adPending = false;
 // the stale render aborts instead of appending into a replaced buttons DOM.
 let renderSequence = 0;
 
-// Telemetry hooks (§7.1 funnel events ad_rewarded_offer / ad_rewarded{result}).
-// No-ops until the telemetry bead lands (src/portal/telemetry.js); the call
-// sites below pin where each event fires and which props it carries.
-function trackOfferShown() {}
-function trackRewardResult(_result) {}
+function trackOfferShown() { telemetry.emit('ad_rewarded_offer'); }
+// The facade records SDK results; a decline never reaches the SDK.
+function trackRewardResult(result) {
+  if (result === 'declined') telemetry.emit('ad_rewarded', { result });
+}
 
 function todayKey() {
   return new Date().toISOString().slice(0, 10); // YYYY-MM-DD, like hints.js

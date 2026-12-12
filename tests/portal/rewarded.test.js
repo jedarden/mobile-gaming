@@ -160,10 +160,28 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   vi.useRealTimers();
 });
 
 describe('rewarded offer placement (DN-6)', () => {
+  it('records an offer and the fake adapter result', async () => {
+    vi.stubEnv('VITE_PORTAL', 'fake');
+    vi.stubGlobal('localStorage', domWindow.localStorage);
+    domWindow.localStorage.removeItem('mg:global:analytics');
+    const telemetry = await import('../../src/portal/telemetry.js');
+    telemetry.setGame('water-sort');
+    telemetry.setLevel(2);
+    setTokens(0);
+    const overlay = makeOverlay();
+    overlay.show(ResultType.STUCK);
+    const offer = await waitForOffer(overlay);
+    offer.querySelector('[data-portal-rewarded-action="watch"]').click();
+    await settleChain();
+    const events = JSON.parse(domWindow.localStorage.getItem('mg:global:analytics') || '[]');
+    expect(events.map(({ name }) => name)).toEqual(['ad_rewarded_offer', 'ad_rewarded']);
+    expect(events[1]).toMatchObject({ levelId: 2, props: { result: 'unavailable' } });
+  });
   it('renders on the STUCK overlay when tokens are low and rewarded ads are available', async () => {
     setTokens(0);
     const overlay = makeOverlay();

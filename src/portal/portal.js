@@ -3,6 +3,7 @@ import noneAdapter from './adapters/none.js';
 import { isMidgameAllowed } from './ad-policy.js';
 import { installStorageBackend } from './storage-backend.js';
 import { setPortalMuted, setAdPlaying, setPortalPaused } from '../shared/audio.js';
+import * as telemetry from './telemetry.js';
 
 const INIT_TIMEOUT_MS = 5_000;
 const AD_WATCHDOG_MS = 30_000;
@@ -42,10 +43,12 @@ function trace(method, args = []) {
 }
 
 function recordPortalError(stage, error) {
-  trace('portal_error', [{
+  const props = {
     stage,
     message: error instanceof Error ? error.message : String(error),
-  }]);
+  };
+  trace('portal_error', [props]);
+  telemetry.emit('portal_error', props);
 }
 
 function downgrade(stage, error) {
@@ -176,8 +179,12 @@ export function reportScore(value) { invokeVoid('reportScore', value); }
 
 export function adBreak(reason = 'level-complete', state = {}) {
   trace('adBreak', [reason, state]);
-  if (adInFlight) return Promise.resolve('busy');
-  if (reason !== 'level-complete') return Promise.resolve('skipped-policy');
+  const recorded = (result) => {
+    telemetry.emit('ad_midgame', { result });
+    return result;
+  };
+  if (adInFlight) return Promise.resolve(recorded('busy'));
+  if (reason !== 'level-complete') return Promise.resolve(recorded('skipped-policy'));
   if (typeof state.levelsCompletedThisSession === 'number') {
     levelsCompletedThisSession = state.levelsCompletedThisSession;
   } else {
@@ -194,10 +201,10 @@ export function adBreak(reason = 'level-complete', state = {}) {
     rewardedOfferedThisTransition,
   })) {
     rewardedOfferedThisTransition = false;
-    return Promise.resolve('skipped-policy');
+    return Promise.resolve(recorded('skipped-policy'));
   }
   adInFlight = true;
-  return guardedAd('midgame', 'shown').finally(() => {
+  return guardedAd('midgame', 'shown').then(recorded).finally(() => {
     adInFlight = false;
     rewardedOfferedThisTransition = false;
   });
@@ -205,13 +212,17 @@ export function adBreak(reason = 'level-complete', state = {}) {
 
 export function rewarded(placement = 'hint-tokens', state = {}) {
   trace('rewarded', [placement, state]);
-  if (adInFlight) return Promise.resolve('busy');
+  const recorded = (result) => {
+    telemetry.emit('ad_rewarded', { result, placement });
+    return result;
+  };
+  if (adInFlight) return Promise.resolve(recorded('busy'));
   rewardedOfferedThisTransition = true;
   adInFlight = true;
   return guardedAd('rewarded', 'granted').then((result) => {
     if (result === 'shown') return 'granted';
     return result === 'granted' ? 'granted' : (result || 'unavailable');
-  }).finally(() => {
+  }).then(recorded).finally(() => {
     adInFlight = false;
   });
 }

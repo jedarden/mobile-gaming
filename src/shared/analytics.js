@@ -46,6 +46,11 @@ function appendEvent(event) {
   writeEvents(events);
 }
 
+/** Append a portal funnel event using the same local log and trim policy. */
+export function logPortalEvent(event) {
+  appendEvent(event);
+}
+
 // ===== Public tracking API =====
 
 /**

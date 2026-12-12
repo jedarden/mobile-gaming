@@ -304,6 +304,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 describe('water-sort portal ad break (DN-8)', () => {
@@ -318,6 +319,45 @@ describe('water-sort portal ad break (DN-8)', () => {
     expect(h.sdkCalls).toContain('gameplayStart');
     expect(h.sdkCalls.indexOf('loadingStop')).toBeGreaterThan(h.sdkCalls.indexOf('gameplayStart'));
     expect(game.currentLevelIndex).toBe(0);
+  });
+
+  it('emits session, level, hint, abandon, completion and ad events in order', async () => {
+    vi.stubGlobal('localStorage', domWindow.localStorage);
+    vi.stubEnv('VITE_PORTAL', 'fake');
+    domWindow.localStorage.removeItem('mg:global:analytics');
+    const game = await bootGame();
+    const events = () => JSON.parse(domWindow.localStorage.getItem('mg:global:analytics') || '[]');
+    expect(events().map(({ name }) => name)).toEqual(['session_start', 'level_start']);
+    game.hintSession.showHint = () => true;
+    game.hintSession.level = 1;
+    game.showHint();
+    game.restartLevel();
+    await winCurrentLevel(game);
+    await pressNext(game);
+    expect(events().map(({ name }) => name)).toEqual([
+      'session_start', 'level_start', 'hint_used', 'level_abandon',
+      'level_start', 'level_complete', 'ad_midgame', 'level_start',
+    ]);
+    expect(events().find(({ name }) => name === 'level_abandon').props.reason).toBe('restart');
+    expect(events().find(({ name }) => name === 'ad_midgame').props.result).toBe('skipped-policy');
+    expect(events().every(({ gameId, portal }) => gameId === 'water-sort' && portal === 'fake')).toBe(true);
+  });
+
+  it('emits level_fail when a pour leaves no legal move', async () => {
+    vi.stubGlobal('localStorage', domWindow.localStorage);
+    vi.stubEnv('VITE_PORTAL', 'fake');
+    domWindow.localStorage.removeItem('mg:global:analytics');
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => Array.from({ length: 4 }, () => ({
+      id: 'dead-end', optimal: 1, maxSegments: 2,
+      tubes: [['red', 'blue'], ['blue'], ['red', 'green']],
+    })) })));
+    const game = await bootGame();
+    game.handleTubeTap(0);
+    game.handleTubeTap(1);
+    await vi.waitFor(() => expect(game.state.status).toBe('stuck'));
+    const events = JSON.parse(domWindow.localStorage.getItem('mg:global:analytics') || '[]');
+    expect(events.map(({ name }) => name)).toEqual(['session_start', 'level_start', 'level_fail']);
+    expect(events[2]).toMatchObject({ levelId: 1, props: { moves: 1 } });
   });
 
   it('requests no midgame for levels 1-2 and the midgame at Next after levels 3 and 4', async () => {

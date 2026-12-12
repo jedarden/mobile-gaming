@@ -197,6 +197,7 @@ async function run(args) {
   let exit = 1;
   let error = null;
   let callLog = [];
+  let events = [];
   let levelResults = [];
   const screenshots = [];
   const viewportChecks = [];
@@ -287,7 +288,24 @@ async function run(args) {
       levelResults.push({ level: index + 1, moves, adRequestsAfterNext: after, nextMs: Date.now() - started });
     }
     callLog = await page.evaluate(() => window.__mgPortalLog ?? []);
+    events = await page.evaluate(() => {
+      try {
+        return JSON.parse(localStorage.getItem('mg:global:analytics') || '[]')
+          .filter((event) => event.name && event.gameId === 'water-sort');
+      } catch { return []; }
+    });
     const problems = assessCallLog(callLog, { blockSdk: args.blockSdk, fake: !!args.adapter });
+    for (let levelId = 1; levelId <= (args.blockSdk ? 2 : 3); levelId += 1) {
+      const start = events.findIndex((event) => event.name === 'level_start' && event.levelId === levelId);
+      const complete = events.findIndex((event) => event.name === 'level_complete' && event.levelId === levelId);
+      if (start < 0 || complete <= start) problems.push(`missing ordered funnel events for level ${levelId}`);
+    }
+    if (!args.blockSdk) {
+      const complete = events.findIndex((event) => event.name === 'level_complete' && event.levelId === 3);
+      const ad = events.findIndex((event) => event.name === 'ad_midgame' && event.levelId === 3 && event.props?.result !== 'skipped-policy');
+      const next = events.findIndex((event) => event.name === 'level_start' && event.levelId === 4);
+      if (complete < 0 || ad <= complete || next <= ad) problems.push('missing level 3 complete → midgame result → level 4 start funnel');
+    }
     if (problems.length) throw new Error(problems.join('; '));
     if (args.blockSdk && timings.fallbackMs > 5_000) throw new Error(`fallback took ${timings.fallbackMs} ms`);
     exit = 0;
@@ -312,7 +330,7 @@ async function run(args) {
     exit = 1; error = 'blocked SDK route was not exercised';
   }
   return { exit, error, bundle: relative(ROOT, bundle), artifactDir, harPath,
-    harHosts: hosts, sdkResponse, sdkEnvironment, callLog, levelResults,
+    harHosts: hosts, sdkResponse, sdkEnvironment, callLog, events, levelResults,
     screenshots, viewportChecks, console: consoleOutput, requestFailures, timings };
 }
 

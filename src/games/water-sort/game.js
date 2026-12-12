@@ -46,6 +46,7 @@ import { createSolveRecorder } from '../../shared/gameplay-share.js';
 import { setupPuzzleVisibilityHandler } from '../../shared/lifecycle.js';
 import { set as storageSet, get as storageGet } from '../../shared/storage.js';
 import * as portal from '../../portal/portal.js';
+import * as telemetry from '../../portal/telemetry.js';
 
 // Game constants
 const GAME_ID = 'water-sort';
@@ -347,7 +348,7 @@ class WaterSortGame {
     const hintBtn = document.getElementById('btn-hint');
     if (hintBtn) {
       hintBtn.addEventListener('click', () => {
-        if (this.hintSession) this.hintSession.showHint();
+        this.showHint();
         this.updateHintButton();
       });
     }
@@ -408,6 +409,8 @@ class WaterSortGame {
     // the site build still stops at the last curated level.
     if (index < 0 || !this.getLevel(index)) return;
 
+    this.abandonLevel(index === this.currentLevelIndex ? 'restart' : 'navigate');
+
     if (index !== this.currentLevelIndex) this.levelRetries = 0;
     this.currentLevelIndex = index;
     const level = this.getLevel(index);
@@ -446,6 +449,8 @@ class WaterSortGame {
     this.animating = false;
     this.levelStartTime = Date.now();
     this.levelUndos = 0;
+    telemetry.setLevel(index + 1);
+    telemetry.emit('level_start');
 
     this.handleResize();
     this.updateUI();
@@ -480,7 +485,7 @@ class WaterSortGame {
       onSkip: () => this.nextLevel(),
       onHint: () => {
         this.restartLevel();
-        if (this.hintSession) this.hintSession.showHint();
+        this.showHint();
         this.updateHintButton();
       },
       onShare: (stats) => {
@@ -527,6 +532,21 @@ class WaterSortGame {
   restartLevel() {
     this.levelRetries = (this.levelRetries || 0) + 1;
     this.startLevel(this.currentLevelIndex);
+  }
+
+  abandonLevel(reason) {
+    if (!this.levelStartTime || this.state?.status !== 'playing') return;
+    telemetry.emit('level_abandon', {
+      reason,
+      moves: this.state.moves,
+      time: Date.now() - this.levelStartTime,
+    });
+  }
+
+  showHint() {
+    if (this.hintSession?.showHint()) {
+      telemetry.emit('hint_used', { hintLevel: this.hintSession.level });
+    }
   }
 
   /**
@@ -704,6 +724,7 @@ class WaterSortGame {
     } else if (isStuck(this.state)) {
       haptic('fail');
       this.state.status = 'stuck';
+      telemetry.emit('level_fail', { moves: this.state.moves });
       announce('No moves left. Use undo or restart.');
       recordLevel(GAME_ID, {
         retryCount: this.levelRetries || 0,
@@ -728,6 +749,7 @@ class WaterSortGame {
     const stars = calculateStars(this.state.moves, level.optimal);
     this.lastStars = stars;
     const solveTime = Date.now() - (this.levelStartTime || Date.now());
+    telemetry.emit('level_complete', { moves: this.state.moves, time: solveTime, stars });
     const undoRate = this.state.moves > 0 ? (this.levelUndos || 0) / this.state.moves : 0;
 
     recordLevel(GAME_ID, {
@@ -929,7 +951,7 @@ class WaterSortGame {
       case 'h':
         if (!e.ctrlKey && !e.metaKey && !e.altKey) {
           e.preventDefault();
-          if (this.hintSession) this.hintSession.showHint();
+          this.showHint();
           this.updateHintButton();
         }
         break;
@@ -1062,10 +1084,13 @@ class WaterSortGame {
 // call (plan §6.5); loadingStart then brackets boot until the first level has
 // rendered (loadingStop in init()).
 document.addEventListener('DOMContentLoaded', async () => {
+  telemetry.setGame(GAME_ID);
+  telemetry.emit('session_start');
   await portal.init();
   portal.loadingStart();
 
   const game = new WaterSortGame();
+  window.addEventListener('pagehide', () => game.abandonLevel('exit'), { once: true });
   // Exposed for e2e tests (shareable-state round-trip).
   window.__wsGame = game;
   await game.init();

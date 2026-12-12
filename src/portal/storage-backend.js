@@ -18,6 +18,8 @@
  * point where createYoutubeBackend() will slot in.
  */
 
+import * as telemetry from './telemetry.js';
+
 import { setStorageBackend } from '../shared/storage.js';
 
 /**
@@ -90,6 +92,7 @@ function traceEnabled() {
  * like every facade trace).
  */
 export function recordPortalError(stage, message) {
+  telemetry.emit('portal_error', { stage, message: message ?? '' });
   if (!traceEnabled() || typeof window === 'undefined') return;
   if (!Array.isArray(window.__mgPortalLog)) window.__mgPortalLog = [];
   window.__mgPortalLog.push({
