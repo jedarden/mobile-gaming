@@ -26,6 +26,7 @@
     "portal:check": "node scripts/portal-check.js",
     "portal:package": "node scripts/portal-package.js",
     "portal:smoke": "node scripts/portal-smoke.js",
+    "portal:assets": "node scripts/portal-assets.js",
     "portal:release": "node scripts/portal-release.js",
     "portal:doctor": "node scripts/portal-doctor.js"
   },

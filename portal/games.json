@@ -11,7 +11,28 @@
         "touch": "Tap a tube, then the tube to pour into",
         "keyboard": "1-9 and 0 select tubes, U undo, R restart, H hint"
       },
-      "orientation": "any"
+      "orientation": "any",
+      "assets": {
+        "crazygames": {
+          "covers": [
+            { "name": "landscape", "width": 1920, "height": 1080 },
+            { "name": "portrait", "width": 800, "height": 1200 },
+            { "name": "square", "width": 800, "height": 800 }
+          ],
+          "screenshots": [
+            { "name": "desktop-non-fullscreen-907x510", "width": 907, "height": 510 },
+            { "name": "desktop-non-fullscreen-1216x684", "width": 1216, "height": 684 },
+            { "name": "desktop-non-fullscreen-1077x606", "width": 1077, "height": 606 },
+            { "name": "desktop-non-fullscreen-821x462", "width": 821, "height": 462 },
+            { "name": "desktop-fullscreen-1366x768", "width": 1366, "height": 768 },
+            { "name": "desktop-fullscreen-1920x1080", "width": 1920, "height": 1080 },
+            { "name": "desktop-fullscreen-1536x864", "width": 1536, "height": 864 },
+            { "name": "desktop-fullscreen-1280x720", "width": 1280, "height": 720 },
+            { "name": "mobile-800x450", "width": 800, "height": 450 },
+            { "name": "tablet-1080x607", "width": 1080, "height": 607 }
+          ]
+        }
+      }
     }
   }
 }

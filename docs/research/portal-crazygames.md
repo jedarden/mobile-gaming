@@ -1,6 +1,6 @@
 # Portal research: CrazyGames
 
-Research date: 2026-12-06. All facts below come from CrazyGames' own developer docs
+Research date: 2026-12-06; store-asset verification date: 2026-12-12. All facts below come from CrazyGames' own developer docs
 (docs.crazygames.com) and the current developer Terms & Conditions PDF linked from the
 docs FAQ, unless marked **unverified**. The "Implications for our stack" section is our
 own analysis and is labelled as such.
@@ -13,6 +13,8 @@ All accessed 2026-12-06.
 - https://docs.crazygames.com/requirements/intro/ (requirements summary table)
 - https://docs.crazygames.com/requirements/technical/
 - https://docs.crazygames.com/requirements/gameplay/
+- https://docs.crazygames.com/requirements/game-covers/ (cover image dimensions and restrictions,
+  accessed 2026-12-12)
 - https://docs.crazygames.com/requirements/ads/
 - https://docs.crazygames.com/requirements/account-integration/
 - https://docs.crazygames.com/requirements/quality/
@@ -34,6 +36,32 @@ All accessed 2026-12-06.
   and Conditions, "Last updated: 18.08.2025"; this is the version linked from the docs FAQ)
 - WebSearch, used only to find the terms PDF. It also surfaced third-party revenue-share
   claims (app.cinevva.com, playgama.com). Those are **not** used as facts here.
+
+## Store covers and gameplay screenshots
+
+The [Game covers requirements](https://docs.crazygames.com/requirements/game-covers/) page
+requires three consistent cover images for a submission:
+
+- Landscape: **1920x1080** (16:9)
+- Portrait: **800x1200** (2:3)
+- Square: **800x800** (1:1)
+
+The same page prohibits borders, extra copy beyond the game title, icons/store logos, and
+blurry or pixelated artwork. Our generated covers therefore include the `Water Sort` title,
+contain no CrazyGames branding or QR code, and use the gameplay render only as the visual
+background.
+
+CrazyGames' [gameplay requirements](https://docs.crazygames.com/requirements/gameplay/)
+specify these responsive iframe sizes for readability checks at device pixel ratio 1:
+
+`907x510`, `1216x684`, `1077x606`, `821x462` (desktop non-fullscreen),
+`1366x768`, `1920x1080`, `1536x864`, `1280x720` (desktop fullscreen),
+`800x450` (mobile), and `1080x607` (tablet).
+
+These are documented as gameplay/QA viewport sizes, not as a separate upload requirement for
+static screenshots. A distinct CrazyGames screenshot-upload specification was not found in the
+official submission docs (**unverifiable**); this project still emits one gameplay screenshot
+at every documented viewport so visual QA and future submission work use the same reference set.
 
 ## Launch process (two stages)
 
