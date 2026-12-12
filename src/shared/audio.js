@@ -10,6 +10,11 @@ let audioContext = null;
 
 // Sound enabled state
 let soundEnabled = true;
+let portalMuted = false;
+let adPlaying = false;
+let portalPaused = false;
+let interrupted = false;
+let gestureResumeInstalled = false;
 
 // Master volume
 let masterVolume = 0.5;
@@ -32,15 +37,79 @@ function getAudioContext() {
  * @returns {Promise<boolean>} True if resumed successfully
  */
 export async function resumeAudio() {
+  if (!isEffectiveAudioEnabled()) return false;
   try {
     const ctx = getAudioContext();
     if (ctx.state === 'suspended') {
       await ctx.resume();
     }
+    if (!isEffectiveAudioEnabled()) {
+      suspendAudio();
+      return false;
+    }
+    if (ctx.state === 'running') {
+      interrupted = false;
+      removeGestureResume();
+    }
     return true;
   } catch {
     return false;
   }
+}
+
+export function isEffectiveAudioEnabled() {
+  return !!soundEnabled && !portalMuted && !adPlaying && !portalPaused;
+}
+
+function resumeOnGesture() {
+  if (!isEffectiveAudioEnabled()) return;
+  // The resume call occurs synchronously in this event handler, which is
+  // required by iOS after an ad or portal interruption.
+  void resumeAudio();
+}
+
+function removeGestureResume() {
+  if (!gestureResumeInstalled || typeof document === 'undefined') return;
+  document.removeEventListener('touchend', resumeOnGesture, true);
+  document.removeEventListener('click', resumeOnGesture, true);
+  gestureResumeInstalled = false;
+}
+
+function installGestureResume() {
+  if (gestureResumeInstalled || typeof document === 'undefined') return;
+  document.addEventListener('touchend', resumeOnGesture, true);
+  document.addEventListener('click', resumeOnGesture, true);
+  gestureResumeInstalled = true;
+}
+
+function syncAudioGate(wasEnabled) {
+  const enabled = isEffectiveAudioEnabled();
+  if (!enabled) {
+    removeGestureResume();
+    if (wasEnabled && audioContext) interrupted = true;
+    suspendAudio();
+  } else if (!wasEnabled && interrupted) {
+    installGestureResume();
+    void resumeAudio();
+  }
+}
+
+export function setPortalMuted(muted) {
+  const wasEnabled = isEffectiveAudioEnabled();
+  portalMuted = !!muted;
+  syncAudioGate(wasEnabled);
+}
+
+export function setAdPlaying(playing) {
+  const wasEnabled = isEffectiveAudioEnabled();
+  adPlaying = !!playing;
+  syncAudioGate(wasEnabled);
+}
+
+export function setPortalPaused(paused) {
+  const wasEnabled = isEffectiveAudioEnabled();
+  portalPaused = !!paused;
+  syncAudioGate(wasEnabled);
 }
 
 /**
@@ -49,7 +118,9 @@ export async function resumeAudio() {
  * @param {boolean} enabled - Whether sounds should play
  */
 export function setSoundEnabled(enabled) {
-  soundEnabled = enabled;
+  const wasEnabled = isEffectiveAudioEnabled();
+  soundEnabled = !!enabled;
+  syncAudioGate(wasEnabled);
 }
 
 /**
@@ -87,7 +158,7 @@ export function getMasterVolume() {
  * @returns {AudioNode|null} The gain node for this sound (or null if disabled)
  */
 function playSoundPattern(pattern, volume = 1) {
-  if (!soundEnabled || volume <= 0) {
+  if (!isEffectiveAudioEnabled() || volume <= 0) {
     return null;
   }
 

@@ -39,7 +39,10 @@ const h = vi.hoisted(() => ({
 
 vi.mock('@portal/adapter', () => ({ ...h.adapter, default: h.adapter }), { virtual: true });
 
-vi.mock('../../src/shared/audio.js', () => ({ playSound: vi.fn() }));
+vi.mock('../../src/shared/audio.js', async (importOriginal) => ({
+  ...(await importOriginal()),
+  playSound: vi.fn(),
+}));
 
 const store = { map: new Map() };
 const memoryBackend = {

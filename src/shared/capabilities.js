@@ -5,6 +5,8 @@
  * Results are cached for fast subsequent access.
  */
 
+import * as portal from '../portal/portal.js';
+
 // Cached capability detection results
 let cachedCapabilities = null;
 
@@ -326,6 +328,12 @@ export function getCapabilityReport() {
  * @returns {boolean}
  */
 export function isMobile() {
+  // Portal SDK device classification takes precedence over touch and user
+  // agent heuristics (a desktop can have a touch screen).
+  const deviceType = portal.deviceType?.();
+  if (deviceType === 'mobile' || deviceType === 'tablet') return true;
+  if (deviceType === 'desktop') return false;
+
   const caps = detectCapabilities();
   return caps.touch && (
     /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent) ||

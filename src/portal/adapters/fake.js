@@ -112,6 +112,18 @@ export function onAudioChange(callback) {
   if (typeof callback === 'function') audioCallbacks.push(callback);
 }
 
+export function emitPause() {
+  for (const callback of pauseCallbacks) callback();
+}
+
+export function emitResume() {
+  for (const callback of resumeCallbacks) callback();
+}
+
+export function emitAudioChange(enabled) {
+  for (const callback of audioCallbacks) callback(enabled);
+}
+
 export function getLocale() {
   record('getLocale');
   return Promise.resolve('en-US');
@@ -138,6 +150,9 @@ export default {
   onPause,
   onResume,
   onAudioChange,
+  emitPause,
+  emitResume,
+  emitAudioChange,
   reportScore,
   getLocale,
 };

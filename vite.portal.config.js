@@ -22,7 +22,7 @@
 // registration — the HTML half of portalStrip()) and every element marked
 // data-portal-strip (site-only UI: the Back link and share buttons — bead
 // mobgame-87af068f), then injects the portal SDK <script> as the FIRST
-// element in <head>.
+// element in <head> and portal-only body selection rules.
 //
 // Aliases (DN-2/DN-7): '@portal/adapter' resolves to
 // src/portal/adapters/<portal>.js so exactly one adapter enters the graph;
@@ -169,13 +169,28 @@ export function injectPortalSdk(html, portal) {
   return html.replace(/<head\b[^>]*>/i, (open) => `${open}\n  ${tag}`);
 }
 
+const PORTAL_SELECTION_STYLE = `<style>
+  body {
+    -webkit-user-select: none;
+    -moz-user-select: none;
+    -ms-user-select: none;
+    user-select: none;
+  }
+</style>`;
+
+export function injectPortalSelectionStyle(html) {
+  return html.replace(/<\/head\s*>/i, (close) => `${PORTAL_SELECTION_STYLE}\n${close}`);
+}
+
 function portalHtmlTransform({ portal }) {
   return {
     name: 'portal-html-transform',
     transformIndexHtml: {
       order: 'pre',
       handler(html) {
-        return injectPortalSdk(removePortalStripElements(stripSiteOnlyMarkup(html)), portal);
+        return injectPortalSelectionStyle(
+          injectPortalSdk(removePortalStripElements(stripSiteOnlyMarkup(html)), portal),
+        );
       },
     },
   };

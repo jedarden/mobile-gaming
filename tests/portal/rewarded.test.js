@@ -49,7 +49,10 @@ const h = vi.hoisted(() => ({
 vi.mock('@portal/adapter', () => ({ ...h.adapter, default: h.adapter }), { virtual: true });
 
 // Environmental module the overlay imports; nothing under test here.
-vi.mock('../../src/shared/audio.js', () => ({ playSound: vi.fn() }));
+vi.mock('../../src/shared/audio.js', async (importOriginal) => ({
+  ...(await importOriginal()),
+  playSound: vi.fn(),
+}));
 
 // In-memory physical store (DN-5 backend shape) — the real storage.js runs,
 // so mg:rewarded-grants persistence is exercised for real.

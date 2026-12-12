@@ -2,6 +2,7 @@ import * as boundAdapter from '@portal/adapter';
 import noneAdapter from './adapters/none.js';
 import { isMidgameAllowed } from './ad-policy.js';
 import { installStorageBackend } from './storage-backend.js';
+import { setPortalMuted, setAdPlaying, setPortalPaused } from '../shared/audio.js';
 
 const INIT_TIMEOUT_MS = 5_000;
 const AD_WATCHDOG_MS = 30_000;
@@ -51,6 +52,9 @@ function downgrade(stage, error) {
   recordPortalError(stage, error);
   adapter = noneAdapter;
   syncCapabilities(adapter);
+  setPortalMuted(false);
+  setPortalPaused(false);
+  setAdPlaying(false);
 }
 
 function invoke(method, args = [], fallback) {
@@ -81,10 +85,11 @@ function invokeAd(kind, callbacks) {
 
 function guardedAd(kind, resultForSuccess) {
   let watchdog;
+  let completed = false;
   const request = invokeAd(kind, {
-    adStarted: () => {},
-    adFinished: () => {},
-    adError: () => {},
+    adStarted: () => { if (!completed) setAdPlaying(true); },
+    adFinished: () => { if (!completed) setAdPlaying(false); },
+    adError: () => { if (!completed) setAdPlaying(false); },
   });
 
   const watchdogPromise = new Promise((resolve) => {
@@ -101,6 +106,9 @@ function guardedAd(kind, resultForSuccess) {
       clearTimeout(watchdog);
       downgrade(`ad:${kind}`, error);
       return 'unavailable';
+    }).finally(() => {
+      completed = true;
+      setAdPlaying(false);
     });
 }
 
@@ -124,7 +132,14 @@ export function init() {
       settled = true;
       clearTimeout(timeout);
       if (failed) downgrade('init', error);
-      else syncCapabilities(adapter);
+      else {
+        syncCapabilities(adapter);
+        // The adapter owns portal event sources. Audio keeps independent gates
+        // so portal changes never overwrite the player's sound preference.
+        invokeVoid('onAudioChange', (enabled) => setPortalMuted(!enabled));
+        invokeVoid('onPause', () => setPortalPaused(true));
+        invokeVoid('onResume', () => setPortalPaused(false));
+      }
       resolve();
     };
 
@@ -232,6 +247,10 @@ export function getLocale() {
   }
 }
 
+export function deviceType() {
+  return invoke('deviceType', [], undefined);
+}
+
 // Test/integration code can provide the state that the game already knows;
 // this does not add a timer or another policy authority.
 export function setAdPolicyState(state = {}) {
@@ -267,6 +286,7 @@ export default {
   onAudioChange,
   reportScore,
   getLocale,
+  deviceType,
   setAdPolicyState,
   resetSession,
   capabilities,

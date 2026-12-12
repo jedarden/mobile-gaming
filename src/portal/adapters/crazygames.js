@@ -23,6 +23,7 @@ let capabilities = NONE_CAPABILITIES;
 const pauseCallbacks = [];
 const resumeCallbacks = [];
 const audioCallbacks = [];
+let audioEnabled = true;
 
 function getSdk() {
   return typeof window !== 'undefined' ? window.CrazyGames?.SDK : undefined;
@@ -53,6 +54,18 @@ export async function init() {
   disabled = isDisabledEnvironment(environment);
   initialized = true;
   capabilities = disabled ? NONE_CAPABILITIES : SDK_CAPABILITIES;
+  audioEnabled = true;
+
+  if (disabled) return;
+
+  const notifyAudio = (settings) => {
+    audioEnabled = !(settings?.muteAudio ?? sdk.game?.settings?.muteAudio ?? false);
+    for (const callback of audioCallbacks) {
+      try { callback(audioEnabled); } catch { /* One listener must not block others. */ }
+    }
+  };
+  notifyAudio(sdk.game?.settings);
+  sdk.game?.addSettingsChangeListener?.(notifyAudio);
 }
 
 function canUseSdk() {
@@ -127,7 +140,15 @@ export function onResume(callback) {
 }
 
 export function onAudioChange(callback) {
-  if (typeof callback === 'function') audioCallbacks.push(callback);
+  if (typeof callback !== 'function') return;
+  audioCallbacks.push(callback);
+  if (initialized) {
+    try { callback(audioEnabled); } catch { /* A consumer must not break adapter setup. */ }
+  }
+}
+
+export function deviceType() {
+  return canUseSdk() ? sdk.user?.systemInfo?.device?.type : undefined;
 }
 
 export function getLocale() {
@@ -158,6 +179,7 @@ export default {
   onPause,
   onResume,
   onAudioChange,
+  deviceType,
   reportScore,
   getLocale,
   getEnvironment,
