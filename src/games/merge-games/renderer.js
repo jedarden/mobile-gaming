@@ -24,9 +24,10 @@ const TIER_COLORS = [
   '#C678DD'    // 6 — vibrant purple
 ];
 const TIER_LABELS = ['', '1', '2', '3', '4', '5', '6'];
+const TIER_LABEL_STYLE = { fontFamily: 'sans-serif', fontStyle: 'bold', color: '#ffffff' };
 const CELL_GAP = 6;
 const CELL_RADIUS = 12;
-const CELL_BG = 'rgba(255,255,255,0.07)';
+const SHEEN_RADIUS = { tl: CELL_RADIUS - 2, tr: CELL_RADIUS - 2, bl: 0, br: 0 };
 
 /**
  * Layout utilities - pure functions for cell positioning
@@ -75,14 +76,12 @@ export function canvasToCell(canvasX, canvasY, gridWidth, gridHeight, cellSize, 
 class MergeGamesScene extends Phaser.Scene {
   constructor() {
     super('MergeGamesScene');
-    this.cellGraphics = [];
-    this.cellContainers = [];
+    this.cells = [];
     this.hintCells = null;
     this.reducedMotion = false;
     this.state = null;
     this.layout = null;
-    this.particles = [];
-    this.dragGraphics = null;
+    this.dragStartCell = null;
     this.hintTweens = [];
   }
 
@@ -93,41 +92,49 @@ class MergeGamesScene extends Phaser.Scene {
   }
 
   create() {
+    this.background = this.add.rectangle(0, 0, 1, 1, 0x16213e).setOrigin(0).setDepth(-100);
+    this.winTint = this.add.rectangle(0, 0, 1, 1, 0x000000, 0.3).setOrigin(0).setDepth(100);
+    this.dragGraphics = this.add.graphics();
+    this.dragLabel = this.add.text(0, 0, '', TIER_LABEL_STYLE).setOrigin(0.5);
+    this.dragItem = this.add.container(0, 0, [this.dragGraphics, this.dragLabel])
+      .setRotation(0.04).setScale(1.08).setDepth(10).setVisible(false);
+
     this.updateLayout();
     this.createCellObjects();
     this.setupInput();
-
-    // Create graphics for drag item
-    this.dragGraphics = this.add.graphics();
-    this.dragGraphics.setVisible(false);
   }
 
   updateLayout() {
     const { width, height } = this.scale;
     this.layout = calculateLayout(this.state.width, this.state.height, width, height);
+    this.background.setSize(width, height);
+    this.winTint.setSize(width, height);
+    this.dragLabel.setFontSize(Math.round(this.layout.cellSize * 0.38));
   }
 
   createCellObjects() {
-    // Clear existing graphics
-    this.cellGraphics.forEach(g => g.destroy());
-    this.cellContainers.forEach(c => c.destroy());
-    this.cellGraphics = [];
-    this.cellContainers = [];
+    // Containers own both their graphics and their tier label.
+    for (const row of this.cells) {
+      for (const { container } of row) {
+        this.tweens.killTweensOf(container);
+        container.destroy();
+      }
+    }
+    this.hintTweens = [];
+    this.cells = [];
+
+    const { cellSize, offsetX, offsetY } = this.layout;
+    const half = cellSize / 2;
+    const labelStyle = { ...TIER_LABEL_STYLE, fontSize: Math.round(cellSize * 0.40) };
 
     for (let r = 0; r < this.state.height; r++) {
-      this.cellGraphics[r] = [];
-      this.cellContainers[r] = [];
+      this.cells[r] = [];
       for (let c = 0; c < this.state.width; c++) {
-        const pos = getCellPosition(r, c, this.layout.cellSize, this.layout.offsetX, this.layout.offsetY);
-
-        // Create container for each cell
-        const container = this.add.container(pos.x, pos.y);
-
-        // Create cell graphics
+        const { x, y } = getCellPosition(r, c, cellSize, offsetX, offsetY);
         const graphics = this.add.graphics();
-        container.add(graphics);
-        this.cellGraphics[r][c] = graphics;
-        this.cellContainers[r][c] = container;
+        const label = this.add.text(half, half, '', labelStyle).setOrigin(0.5);
+        const container = this.add.container(x, y, [graphics, label]);
+        this.cells[r][c] = { container, graphics, label };
       }
     }
 
@@ -135,11 +142,8 @@ class MergeGamesScene extends Phaser.Scene {
   }
 
   setupInput() {
-    let dragStartCell = null;
-    let isDragging = false;
-
     this.input.on('pointerdown', (pointer) => {
-      if (this.reducedMotion || isDragging) return;
+      if (this.reducedMotion || this.dragStartCell) return;
 
       const cell = canvasToCell(
         pointer.x, pointer.y,
@@ -152,31 +156,28 @@ class MergeGamesScene extends Phaser.Scene {
       if (cell) {
         const tier = this.state.grid[cell.r]?.[cell.c];
         if (tier) {
-          dragStartCell = cell;
-          isDragging = true;
+          this.dragStartCell = cell;
           this.updateDragItem(pointer.x, pointer.y, tier);
         }
       }
     });
 
     this.input.on('pointermove', (pointer) => {
-      if (!isDragging || !dragStartCell) return;
+      if (!this.dragStartCell) return;
 
-      const tier = this.state.grid[dragStartCell.r]?.[dragStartCell.c];
+      const { r, c } = this.dragStartCell;
+      const tier = this.state.grid[r]?.[c];
       if (tier) {
         this.updateDragItem(pointer.x, pointer.y, tier);
-        this.renderCells({ fromR: dragStartCell.r, fromC: dragStartCell.c, px: pointer.x, py: pointer.y, tier });
+        this.renderCells({ fromR: r, fromC: c });
       }
     });
 
     this.input.on('pointerup', (pointer) => {
-      if (!isDragging || !dragStartCell) {
-        isDragging = false;
-        dragStartCell = null;
-        this.dragGraphics.setVisible(false);
-        this.renderCells();
-        return;
-      }
+      const from = this.dragStartCell;
+      if (!from) return;
+
+      this.clearDrag();
 
       const dropCell = canvasToCell(
         pointer.x, pointer.y,
@@ -186,34 +187,32 @@ class MergeGamesScene extends Phaser.Scene {
         this.layout.offsetY
       );
 
-      if (dropCell && this.onMerge) {
-        const dr = Math.abs(dropCell.r - dragStartCell.r);
-        const dc = Math.abs(dropCell.c - dragStartCell.c);
-        if (dr + dc === 1 && !(dropCell.r === dragStartCell.r && dropCell.c === dragStartCell.c)) {
-          this.onMerge(dragStartCell.r, dragStartCell.c, dropCell.r, dropCell.c);
-        }
+      if (dropCell && pointer.event.type !== 'touchcancel' &&
+          Math.abs(dropCell.r - from.r) + Math.abs(dropCell.c - from.c) === 1) {
+        this.onMerge?.(from.r, from.c, dropCell.r, dropCell.c);
       }
 
-      isDragging = false;
-      dragStartCell = null;
-      this.dragGraphics.setVisible(false);
+      this.renderCells();
+    });
+
+    this.input.on('pointerupoutside', () => {
+      this.clearDrag();
       this.renderCells();
     });
   }
 
+  clearDrag() {
+    this.dragStartCell = null;
+    this.dragItem.setVisible(false);
+  }
+
   updateDragItem(px, py, tier) {
     this.dragGraphics.clear();
-    this.dragGraphics.setVisible(true);
+    this.dragItem.setPosition(px, py).setVisible(true);
 
     const cellSize = this.layout.cellSize;
     const half = cellSize / 2;
     const color = TIER_COLORS[Math.min(tier, TIER_COLORS.length - 1)] || '#888';
-    const phaserColor = Phaser.Display.Color.HexStringToColor(color).color;
-
-    this.dragGraphics.save();
-    this.dragGraphics.setPosition(px, py);
-    this.dragGraphics.setRotation(0.04);
-    this.dragGraphics.setScale(1.08, 1.08);
 
     // Shadow
     this.dragGraphics.fillStyle(0x000000, 0.4);
@@ -227,53 +226,28 @@ class MergeGamesScene extends Phaser.Scene {
 
     // Top sheen
     this.dragGraphics.fillStyle(0xffffff, 0.3);
-    this.dragGraphics.fillRoundedRect(-half + 2, -half + 2, cellSize - 4, cellSize * 0.45, [CELL_RADIUS - 2, CELL_RADIUS - 2, 0, 0]);
+    this.dragGraphics.fillRoundedRect(-half + 2, -half + 2, cellSize - 4, cellSize * 0.45, SHEEN_RADIUS);
 
-    // Tier label
-    const label = TIER_LABELS[Math.min(tier, TIER_LABELS.length - 1)];
-    this.dragGraphics.fillStyle(0xffffff, 1);
-    this.dragGraphics.setFontStyle('bold');
-    this.dragGraphics.setFontSize(Math.round(cellSize * 0.38));
-    this.dragGraphics.setTextAlign('center');
-    this.dragGraphics.setTextBaseline('middle');
-    this.dragGraphics.fillText(label, 0, 0);
-
-    this.dragGraphics.restore();
+    this.dragLabel.setText(TIER_LABELS[Math.min(tier, TIER_LABELS.length - 1)]);
   }
 
   renderCells(drag = null) {
-    // Draw background gradient
-    const { width, height } = this.scale;
-    const bg = this.add.graphics();
-    bg.fillStyle(0x16213e, 1);
-    bg.fillRect(0, 0, width, height);
-    bg.setDepth(-100);
-
     for (let r = 0; r < this.state.height; r++) {
       for (let c = 0; c < this.state.width; c++) {
         this.drawCell(r, c, drag);
       }
     }
 
-    // Win tint
-    if (this.state.status === 'won') {
-      const tint = this.add.graphics();
-      tint.fillStyle(0x000000, 0.3);
-      tint.fillRect(0, 0, width, height);
-      tint.setDepth(100);
-    }
+    this.winTint.setVisible(this.state.status === 'won');
   }
 
   drawCell(r, c, drag) {
-    const graphics = this.cellGraphics[r]?.[c];
-    const container = this.cellContainers[r]?.[c];
-    if (!graphics || !container) return;
+    const { container, graphics, label } = this.cells[r][c];
 
     graphics.clear();
 
     const tier = this.state.grid[r]?.[c] || 0;
     const cellSize = this.layout.cellSize;
-    const pos = getCellPosition(r, c, cellSize, this.layout.offsetX, this.layout.offsetY);
 
     const isDragging = drag && drag.fromR === r && drag.fromC === c;
     const isHighlight = drag && tier !== 0 && tier === this.state.grid[drag.fromR]?.[drag.fromC] && !(r === drag.fromR && c === drag.fromC);
@@ -282,19 +256,18 @@ class MergeGamesScene extends Phaser.Scene {
       (r === this.hintCells.r2 && c === this.hintCells.c2)
     );
 
-    // Reset container scale
-    container.setScale(1);
+    container.setAlpha(isDragging ? 0.25 : 1);
+    label.setVisible(tier !== 0);
 
     if (tier === 0) {
       // Empty cell
-      graphics.fillStyle(Phaser.Display.Color.HexStringToColor(CELL_BG).color, 0.07);
+      graphics.fillStyle(0xffffff, 0.07);
       graphics.fillRoundedRect(0, 0, cellSize, cellSize, CELL_RADIUS);
       return;
     }
 
     const color = TIER_COLORS[Math.min(tier, TIER_COLORS.length - 1)] || '#888';
     const phaserColor = Phaser.Display.Color.HexStringToColor(color).color;
-    const alpha = isDragging ? 0.25 : 1;
 
     // Hint glow for suggested merge cells
     if (isHinted && !this.reducedMotion) {
@@ -302,8 +275,6 @@ class MergeGamesScene extends Phaser.Scene {
       graphics.lineStyle(3, 0xffc800, 0.8 + 0.2 * pulse);
       graphics.strokeRoundedRect(-2, -2, cellSize + 4, cellSize + 4, CELL_RADIUS + 2);
     }
-
-    graphics.setAlpha(alpha);
 
     // Shadow
     graphics.fillStyle(0x000000, 0.22);
@@ -328,17 +299,9 @@ class MergeGamesScene extends Phaser.Scene {
 
     // Top sheen
     graphics.fillStyle(0xffffff, 0.3);
-    graphics.fillRoundedRect(2, 2, cellSize - 4, cellSize * 0.45, [CELL_RADIUS - 2, CELL_RADIUS - 2, 0, 0]);
+    graphics.fillRoundedRect(2, 2, cellSize - 4, cellSize * 0.45, SHEEN_RADIUS);
 
-    // Tier label
-    const label = TIER_LABELS[Math.min(tier, TIER_LABELS.length - 1)];
-    graphics.setAlpha(1);
-    graphics.fillStyle(0xffffff, 1);
-    graphics.setFontStyle('bold');
-    graphics.setFontSize(Math.round(cellSize * 0.40));
-    graphics.setTextAlign('center');
-    graphics.setTextBaseline('middle');
-    graphics.fillText(label, cellSize / 2, cellSize / 2);
+    label.setText(TIER_LABELS[Math.min(tier, TIER_LABELS.length - 1)]);
   }
 
   lightenColor(hex, pct) {
@@ -351,10 +314,9 @@ class MergeGamesScene extends Phaser.Scene {
     ].map(v => v.toString(16).padStart(2, '0')).join('')}`;
   }
 
-  setState(newState) {
+  setState(newState, drag) {
     this.state = newState;
-    this.updateLayout();
-    this.renderCells();
+    this.renderCells(drag);
   }
 
   setReducedMotion(value) {
@@ -363,7 +325,10 @@ class MergeGamesScene extends Phaser.Scene {
 
   setHintCells(r1, c1, r2, c2) {
     // Clear existing hint tweens
-    this.hintTweens.forEach(t => t.stop());
+    this.hintTweens.forEach(t => {
+      t.targets[0].setScale(1);
+      t.stop();
+    });
     this.hintTweens = [];
 
     this.hintCells = (r1 === null) ? null : { r1, c1, r2, c2 };
@@ -371,8 +336,8 @@ class MergeGamesScene extends Phaser.Scene {
     if (this.hintCells && !this.reducedMotion) {
       // Create pulsing hint effect
       const cells = [
-        this.cellContainers[this.hintCells.r1]?.[this.hintCells.c1],
-        this.cellContainers[this.hintCells.r2]?.[this.hintCells.c2]
+        this.cells[this.hintCells.r1]?.[this.hintCells.c1]?.container,
+        this.cells[this.hintCells.r2]?.[this.hintCells.c2]?.container
       ];
 
       cells.forEach(container => {
@@ -429,7 +394,7 @@ class MergeGamesScene extends Phaser.Scene {
     }
 
     // Elastic scale pop on the cell
-    const container = this.cellContainers[r]?.[c];
+    const container = this.cells[r]?.[c]?.container;
     if (container) {
       this.tweens.add({
         targets: container,
@@ -444,6 +409,7 @@ class MergeGamesScene extends Phaser.Scene {
   }
 
   resize(state) {
+    this.clearDrag();
     this.state = state;
     this.updateLayout();
     this.createCellObjects();
@@ -463,14 +429,14 @@ export function createRenderer(canvas) {
   let sceneStarted = false;
 
   const gameConfig = {
-    type: Phaser.AUTO,
+    // Phaser requires an explicit renderer when using the page's canvas.
+    type: Phaser.CANVAS,
+    canvas,
     scale: {
       mode: Phaser.Scale.FIT,
-      autoCenter: Phaser.Scale.CENTER_BOTH,
       width: 390,
       height: 844,
-      parent: canvas.parentElement,
-      canvas: canvas
+      parent: canvas.parentElement
     },
     backgroundColor: '#16213e',
     transparent: true
@@ -515,7 +481,7 @@ export function createRenderer(canvas) {
     maybeStartScene();
     const s = getScene();
     if (s && s.scene.isActive()) {
-      s.renderCells(drag);
+      s.setState(state, drag);
     }
   }
 

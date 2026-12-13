@@ -8,7 +8,7 @@
     "preview": "vite preview",
     "pretest": "npm run lint && npm run test:scaffold",
     "test": "vitest run",
-    "test:e2e": "playwright test --config playwright.config.ci.js tests/e2e/ci-smoke.spec.js tests/e2e/daily-challenge.spec.js tests/e2e/game-shell-regression.spec.js",
+    "test:e2e": "playwright test --config playwright.config.ci.js tests/e2e/ci-smoke.spec.js tests/e2e/daily-challenge.spec.js tests/e2e/game-shell-regression.spec.js tests/e2e/merge-startup-regression.spec.js",
     "test:e2e:all": "playwright test",
     "test:deploy": "playwright test --config playwright.deploy.config.js",
     "test:levels": "node scripts/validate-levels.js",

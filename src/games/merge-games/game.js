@@ -400,6 +400,9 @@ class MergeGame {
 
       // Restore the game state
       this.state = {
+        // The saved payload contains mutable play state. Keep the initialized
+        // level goal, which applyMerge needs when checking completion.
+        ...this.state,
         grid: saved.grid.map(row => [...row]),
         moves: saved.moves || 0,
         width: saved.width,
