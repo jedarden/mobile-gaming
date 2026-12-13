@@ -111,3 +111,24 @@ Notes:
 - If `npm run test:bundle-size` fails, its report names every over-budget
   metric with the offending assets — fix the game chunk or vendor split, then
   rerun the bounded command above before pushing.
+
+## Update (2026-12-13, later): gate integrity checks — bead `mobgame-c80bddb3`
+
+The same day, the gate was hardened against failing *silently* rather than
+failing honestly: `scripts/check-bundle-size.js` previously skipped any
+HTML-referenced chunk missing from `dist/assets` and passed a game whose
+entry HTML referenced no JavaScript at all (total 0 ≤ budget = green). The
+gate now also exits 1 on build-output integrity problems:
+
+- a game entry (`dist/<game>/index.html`) missing or unreadable;
+- a game entry whose initial graph references no JavaScript;
+- an HTML-referenced chunk that `dist/assets` does not contain (covers a
+  chunk Vite failed to emit and a gzip-unreadable asset, both previously
+  deducted from the total instead of flagged).
+
+Healthy builds are unaffected — the sizes in the tables above were
+re-observed identical after the change. The exact acceptance/rejection
+decisions are pinned by `tests/unit/check-bundle-size.test.js`
+(`evaluateBudgets` describes), which also pins the gate's game list against
+the live `src/games/` directory, so a newly added game directory cannot
+ship without entering the budgets.

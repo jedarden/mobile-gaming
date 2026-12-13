@@ -123,6 +123,12 @@ The CI enforces bundle size limits to prevent code bloat:
 - Build step fails if bundle exceeds budget
 - Percentage over budget is reported in error
 - Shared Phaser and Three.js vendor chunks count toward the total budget
+- Build output integrity also fails the gate: a game entry HTML that is
+  missing, references no JavaScript, or references a chunk absent from
+  `dist/assets` is a hard failure, not a silently smaller total
+- Every game directory in `src/games/` must appear in the gate's 2D/3D
+  lists; a unit test pins the two lists against the directory so a new game
+  cannot ship unmonitored
 - Must reduce bundle size to proceed
 
 **Current status:**
