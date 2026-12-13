@@ -15,14 +15,66 @@
 #   * deliberately retains it on failure for diagnosis, printing its path
 #     together with the per-stage logs under <extraction>/logs/.
 #
-# Usage: scripts/local-ci-verify.sh [git-ref]
+# `--until <stage>` (env fallback MG_VERIFY_MAX_STAGE) runs the pipeline only
+# up to and including <stage>; the remaining stages are listed as skipped in
+# the summary. This bounds the run to the bundle-budget acceptance subset
+# (… --until bundle-size) on hosts where Playwright's bundled Chromium cannot
+# launch (plan R6) — E2E remains the default and is CI's job.
+#
+# Usage: scripts/local-ci-verify.sh [--until <stage>] [git-ref]
 set -uo pipefail
 
+STAGE_ORDER=(install lint scaffold-lint unit levels build bundle-size playwright-install e2e)
+
+usage() {
+  echo "usage: scripts/local-ci-verify.sh [--until <stage>] [git-ref]" >&2
+  echo "stages: ${STAGE_ORDER[*]}" >&2
+}
+
 SOURCE_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-REF="${1:-HEAD}"
+UNTIL_STAGE="${MG_VERIFY_MAX_STAGE:-}"
+REF="HEAD"
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --until)
+      [ $# -ge 2 ] || { echo "error: --until requires a stage name" >&2; usage; exit 2; }
+      UNTIL_STAGE="$2"
+      shift 2
+      ;;
+    --until=*)
+      UNTIL_STAGE="${1#--until=}"
+      shift
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      REF="$1"
+      shift
+      ;;
+  esac
+done
 
 if ! COMMIT="$(git -C "$SOURCE_DIR" rev-parse --verify "${REF}^{commit}")"; then
   echo "error: ref does not resolve to a commit: $REF" >&2
+  exit 2
+fi
+
+max_stage_index() {
+  local i
+  for i in "${!STAGE_ORDER[@]}"; do
+    [ "${STAGE_ORDER[$i]}" = "$1" ] && { echo "$i"; return 0; }
+  done
+  return 1
+}
+
+if MAX_IDX="$(max_stage_index "$UNTIL_STAGE")"; then
+  TRUNCATED=1
+else
+  echo "error: unknown --until / MG_VERIFY_MAX_STAGE stage: '$UNTIL_STAGE'" >&2
+  usage
   exit 2
 fi
 
@@ -40,11 +92,18 @@ ref: $REF
 commit: $COMMIT
 started: $(date -Is)
 host: $(hostname)
+until_stage: $UNTIL_STAGE
 META
 
 run_stage() {
   local name="$1" display="$2" fn="$3"
-  local t0 rc elapsed
+  local t0 rc elapsed idx
+  idx=$(max_stage_index "$name")
+  if [ "$idx" -gt "$MAX_IDX" ]; then
+    echo "==> [$name] $display — SKIPPED (--until $UNTIL_STAGE)"
+    printf '%s\t%s\t%s\t%s\t%s\n' "$name" "$display" "skip" "-" "-" >> "$STAGES_TSV"
+    return 0
+  fi
   echo "==> [$name] $display"
   t0=$(date +%s)
   rc=0
@@ -76,7 +135,11 @@ print_summary() {
 finish() {
   print_summary
   if [ -z "$FAIL_STAGE" ]; then
-    echo "RESULT: PASS ($PASS_COUNT stages) — extraction removed"
+    if [ "$TRUNCATED" -eq 1 ] && [ "$UNTIL_STAGE" != "${STAGE_ORDER[-1]}" ]; then
+      echo "RESULT: PASS ($PASS_COUNT stages, stopped after '$UNTIL_STAGE' per --until — $(( ${#STAGE_ORDER[@]} - PASS_COUNT )) later stage(s) skipped) — extraction removed"
+    else
+      echo "RESULT: PASS ($PASS_COUNT stages) — extraction removed"
+    fi
     rm -rf "$WORKDIR"
     exit 0
   fi
@@ -91,6 +154,9 @@ trap 'print_summary; echo "interrupted — extraction retained for diagnosis: $W
 echo "source repo: $SOURCE_DIR"
 echo "verifying commit: $COMMIT (ref: $REF)"
 echo "extraction: $WORKDIR"
+if [ "$UNTIL_STAGE" != "${STAGE_ORDER[-1]}" ]; then
+  echo "bounded run: stopping after stage '$UNTIL_STAGE' (--until / MG_VERIFY_MAX_STAGE)"
+fi
 
 t_all0=$(date +%s)
 if ! git -C "$SOURCE_DIR" archive "$COMMIT" | tar -x -C "$WORKDIR"; then
