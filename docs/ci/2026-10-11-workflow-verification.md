@@ -98,3 +98,9 @@ Run it from any checkout of the repository:
 scripts/local-ci-verify.sh            # verify HEAD
 scripts/local-ci-verify.sh <ref>      # verify a specific commit
 ```
+
+`--until <stage>` (env fallback `MG_VERIFY_MAX_STAGE`) bounds the run to a
+prefix of the pipeline — e.g. the bundle-budget acceptance subset without
+E2E: `scripts/local-ci-verify.sh --until bundle-size HEAD`. A recorded green
+bounded run with observed sizes is in
+[2026-12-13-bundle-budget-verification.md](2026-12-13-bundle-budget-verification.md).
