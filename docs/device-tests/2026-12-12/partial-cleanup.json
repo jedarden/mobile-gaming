@@ -1,0 +1,65 @@
+{
+  "scope": "saved cleanup at handoff; no post-stop phone access",
+  "batches": [
+    {
+      "device": "samsung",
+      "batch": "batch-01",
+      "raw": "/home/coding/scratch/mobile-gaming-phone-20261212/full-night/samsung/batch-01/cleanup.json",
+      "rawSha256": "fb0fdc163e62179109535a94708691d89b7deb857dedab882c3b3cdaa1e57b1c",
+      "record": {
+        "target_closed": true,
+        "settings_restored": true,
+        "launcher": true,
+        "ports_removed": true,
+        "errors": [],
+        "locks_released": true,
+        "ended_at": "2026-12-13T04:13:03.918871+00:00"
+      }
+    },
+    {
+      "device": "samsung",
+      "batch": "batch-02",
+      "raw": "/home/coding/scratch/mobile-gaming-phone-20261212/full-night/samsung/batch-02/cleanup.json",
+      "rawSha256": "f7acfecec208990b8003fb49d1cecf8e4a69237ae93ef3d826ca4f2a8a512eaa",
+      "record": {
+        "target_closed": true,
+        "settings_restored": true,
+        "launcher": true,
+        "ports_removed": true,
+        "errors": [],
+        "locks_released": true,
+        "ended_at": "2026-12-13T04:45:18.377366+00:00"
+      }
+    },
+    {
+      "device": "pixel",
+      "batch": "batch-01",
+      "raw": "/home/coding/scratch/mobile-gaming-phone-20261212/full-night/pixel/batch-01/cleanup.json",
+      "rawSha256": "228de98d13e763ad377e6ff97f4680602b9737a2ac2639121119e8cdb184537f",
+      "record": {
+        "target_closed": true,
+        "settings_restored": true,
+        "launcher": true,
+        "ports_removed": true,
+        "errors": [],
+        "locks_released": true,
+        "ended_at": "2026-12-13T04:12:51.615846+00:00"
+      }
+    },
+    {
+      "device": "pixel",
+      "batch": "batch-02",
+      "raw": "/home/coding/scratch/mobile-gaming-phone-20261212/full-night/pixel/batch-02/cleanup.json",
+      "rawSha256": "9422e5b5e5d4454e6203dd1bc6b7b7d41305ff0b6f307152b3bec9c5b397ad1d",
+      "record": {
+        "target_closed": true,
+        "settings_restored": true,
+        "launcher": true,
+        "ports_removed": true,
+        "errors": [],
+        "locks_released": true,
+        "ended_at": "2026-12-13T04:45:17.745076+00:00"
+      }
+    }
+  ]
+}

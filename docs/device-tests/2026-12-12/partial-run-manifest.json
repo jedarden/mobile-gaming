@@ -1,0 +1,146 @@
+{
+  "gameCommit": "89b06ee28ed4b7838bc94bd9244957cc0aa130f8",
+  "pilot": false,
+  "startedAt": "2026-12-13T03:26:00.905845+00:00",
+  "runnerSha256": "ec870ad729019ad67645c2c6f3b0ef4348f311fdcb6d2dbfc39e5fd6f73dd368",
+  "state": "interrupted",
+  "devices": {
+    "samsung": [
+      {
+        "games": [
+          "brain-teaser",
+          "bridge-race",
+          "bus-jam"
+        ],
+        "directory": "/data/build/scratch/mobile-gaming-phone-20261212/full-night/samsung/batch-01",
+        "log": "/data/build/scratch/mobile-gaming-phone-20261212/full-night/samsung/batch-01.log",
+        "state": "recorded",
+        "exitCode": 0,
+        "cleanupVerified": true,
+        "runnerStatus": "measured",
+        "selected": [
+          {
+            "game": "brain-teaser",
+            "status": "measured",
+            "reason": null,
+            "soakSecondsObserved": 900.778
+          },
+          {
+            "game": "bridge-race",
+            "status": "measured",
+            "reason": null,
+            "soakSecondsObserved": 900.891
+          },
+          {
+            "game": "bus-jam",
+            "status": "measured",
+            "reason": null,
+            "soakSecondsObserved": 901.041
+          }
+        ]
+      },
+      {
+        "games": [
+          "crowd-runner",
+          "giant-runner",
+          "jelly-shift"
+        ],
+        "directory": "/data/build/scratch/mobile-gaming-phone-20261212/full-night/samsung/batch-02",
+        "log": "/data/build/scratch/mobile-gaming-phone-20261212/full-night/samsung/batch-02.log",
+        "state": "stopped:Interrupted by signal",
+        "exitCode": 1,
+        "cleanupVerified": true,
+        "runnerStatus": "incomplete",
+        "selected": [
+          {
+            "game": "crowd-runner",
+            "status": "measured",
+            "reason": null,
+            "soakSecondsObserved": 900.807
+          },
+          {
+            "game": "giant-runner",
+            "status": "incomplete",
+            "reason": "Runtime.evaluate timeout",
+            "soakSecondsObserved": 900.95
+          },
+          {
+            "game": "jelly-shift",
+            "status": "incomplete",
+            "reason": "Interrupted by signal",
+            "soakSecondsObserved": null
+          }
+        ]
+      }
+    ],
+    "pixel": [
+      {
+        "games": [
+          "brain-teaser",
+          "bridge-race",
+          "bus-jam"
+        ],
+        "directory": "/data/build/scratch/mobile-gaming-phone-20261212/full-night/pixel/batch-01",
+        "log": "/data/build/scratch/mobile-gaming-phone-20261212/full-night/pixel/batch-01.log",
+        "state": "recorded",
+        "exitCode": 0,
+        "cleanupVerified": true,
+        "runnerStatus": "measured",
+        "selected": [
+          {
+            "game": "brain-teaser",
+            "status": "measured",
+            "reason": null,
+            "soakSecondsObserved": 900.746
+          },
+          {
+            "game": "bridge-race",
+            "status": "measured",
+            "reason": null,
+            "soakSecondsObserved": 901.699
+          },
+          {
+            "game": "bus-jam",
+            "status": "measured",
+            "reason": null,
+            "soakSecondsObserved": 900.874
+          }
+        ]
+      },
+      {
+        "games": [
+          "crowd-runner",
+          "giant-runner",
+          "jelly-shift"
+        ],
+        "directory": "/data/build/scratch/mobile-gaming-phone-20261212/full-night/pixel/batch-02",
+        "log": "/data/build/scratch/mobile-gaming-phone-20261212/full-night/pixel/batch-02.log",
+        "state": "stopped:Interrupted by signal",
+        "exitCode": 1,
+        "cleanupVerified": true,
+        "runnerStatus": "incomplete",
+        "selected": [
+          {
+            "game": "crowd-runner",
+            "status": "measured",
+            "reason": null,
+            "soakSecondsObserved": 900.877
+          },
+          {
+            "game": "giant-runner",
+            "status": "measured",
+            "reason": null,
+            "soakSecondsObserved": 900.918
+          },
+          {
+            "game": "jelly-shift",
+            "status": "incomplete",
+            "reason": "Interrupted by signal",
+            "soakSecondsObserved": null
+          }
+        ]
+      }
+    ]
+  },
+  "endedAt": "2026-12-13T04:45:18.709056+00:00"
+}
