@@ -542,10 +542,10 @@ describe('Swipe Navigation', () => {
 
   describe('preloadAdjacentGames — dedup (existingPreload early return)', () => {
     afterEach(() => {
-      document.querySelectorAll('link[rel="modulepreload"]').forEach(l => l.remove());
+      document.querySelectorAll('link[rel="prefetch"]').forEach(l => l.remove());
     });
 
-    it('does not create a duplicate modulepreload link when one already exists (existingPreload branch)', () => {
+    it('does not create a duplicate prefetch link when one already exists (existingPreload branch)', () => {
       saveGameRing([
         { id: 'pull-the-pin', title: 'Pull the Pin', icon: 'pin' },
         { id: 'water-sort',   title: 'Water Sort',   icon: 'droplet' },
@@ -553,12 +553,12 @@ describe('Swipe Navigation', () => {
       ]);
 
       // Remove any leftover preload links from earlier tests to get a clean slate
-      document.querySelectorAll('link[rel="modulepreload"]').forEach(l => l.remove());
+      document.querySelectorAll('link[rel="prefetch"]').forEach(l => l.remove());
 
-      // Pre-inject a modulepreload link for pull-the-pin (adjacent-left of water-sort at index 1)
+      // Pre-inject a prefetch link for pull-the-pin (adjacent-left of water-sort at index 1)
       const preExisting = document.createElement('link');
-      preExisting.rel = 'modulepreload';
-      preExisting.href = '/src/games/pull-the-pin/game.js';
+      preExisting.rel = 'prefetch';
+      preExisting.href = '/pull-the-pin/';
       document.head.appendChild(preExisting);
 
       const container = document.createElement('div');
@@ -568,7 +568,7 @@ describe('Swipe Navigation', () => {
 
       // Should only be ONE link for pull-the-pin — existing one was found → early return fired
       const pullPinLinks = document.querySelectorAll(
-        'link[rel="modulepreload"][href*="/pull-the-pin/game.js"]'
+        'link[rel="prefetch"][href="/pull-the-pin/"]'
       );
       expect(pullPinLinks.length).toBe(1);
 
@@ -579,7 +579,7 @@ describe('Swipe Navigation', () => {
 
   describe('preloadAdjacentGames — !game guard (empty ring)', () => {
     afterEach(() => {
-      document.querySelectorAll('link[rel="modulepreload"]').forEach(l => l.remove());
+      document.querySelectorAll('link[rel="prefetch"]').forEach(l => l.remove());
       saveGameRing([{ id: 'water-sort', title: 'Water Sort', icon: 'droplet' }]);
     });
 
@@ -618,7 +618,7 @@ describe('Swipe Navigation', () => {
 
   describe('handleSwipeEnd — !targetGame branch', () => {
     afterEach(() => {
-      document.querySelectorAll('link[rel="modulepreload"]').forEach(l => l.remove());
+      document.querySelectorAll('link[rel="prefetch"]').forEach(l => l.remove());
       // Restore a valid ring so other tests are not affected
       saveGameRing([{ id: 'water-sort', title: 'Water Sort', icon: 'droplet' }]);
     });
@@ -739,7 +739,7 @@ describe('Swipe Navigation', () => {
 
   describe('handleSwipeEnd — successful navigation (setTimeout window.location.href branch)', () => {
     afterEach(() => {
-      document.querySelectorAll('link[rel="modulepreload"]').forEach(l => l.remove());
+      document.querySelectorAll('link[rel="prefetch"]').forEach(l => l.remove());
       saveGameRing([{ id: 'water-sort', title: 'Water Sort', icon: 'droplet' }]);
       vi.unstubAllGlobals();
     });
@@ -788,7 +788,7 @@ describe('Swipe Navigation', () => {
   describe('handleIconTap — same-game icon tap returns early (targetIndex === currentGameIndex branch)', () => {
     afterEach(() => {
       vi.unstubAllGlobals();
-      document.querySelectorAll('link[rel="modulepreload"]').forEach(l => l.remove());
+      document.querySelectorAll('link[rel="prefetch"]').forEach(l => l.remove());
       saveGameRing([{ id: 'water-sort', title: 'Water Sort', icon: 'droplet' }]);
     });
 

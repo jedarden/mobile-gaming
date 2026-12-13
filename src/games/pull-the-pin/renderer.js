@@ -664,14 +664,14 @@ export function createRenderer(canvas) {
   let sceneStarted = false;
 
   const gameConfig = {
-    type: Phaser.AUTO,
+    type: Phaser.WEBGL,
+    canvas,
     scale: {
       mode: Phaser.Scale.FIT,
       autoCenter: Phaser.Scale.CENTER_BOTH,
       width: 390,
       height: 844,
-      parent: canvas.parentElement,
-      canvas: canvas
+      parent: canvas.parentElement
     },
     backgroundColor: '#E8F4F8',
     transparent: true

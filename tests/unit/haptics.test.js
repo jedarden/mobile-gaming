@@ -140,6 +140,15 @@ describe('isHapticEnabled', () => {
 // ─── haptic ───────────────────────────────────────────────────────────────────
 
 describe('haptic', () => {
+  it('does not request vibration before the first user activation', () => {
+    navigator.userActivation = { hasBeenActive: false };
+    haptic('level_start');
+    expect(navigator.vibrate).not.toHaveBeenCalled();
+    navigator.userActivation.hasBeenActive = true;
+    haptic('tap');
+    expect(navigator.vibrate).toHaveBeenCalledWith(PATTERNS.tap);
+  });
+
   it('calls navigator.vibrate with the named pattern', () => {
     haptic('win');
     expect(globalThis.navigator.vibrate).toHaveBeenCalledWith(PATTERNS.win);

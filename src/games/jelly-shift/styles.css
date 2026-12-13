@@ -33,6 +33,11 @@
   touch-action: none;
 }
 
+/* Keep game switching inside the board rather than over the header buttons. */
+.jelly-shift .game-board .swipe-nav-indicator {
+  position: absolute;
+}
+
 /* Controls */
 .jelly-shift .game-controls {
   background: var(--color-game-control);

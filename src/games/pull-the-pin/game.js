@@ -514,7 +514,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   // Level-select strip (must exist before loading first level)
-  const container = document.querySelector('.game-container') || document.body;
+  const container = document.getElementById('game-container') || document.body;
   const levelNav = createLevelNav({
     container,
     gameId: GAME_ID,

@@ -57,6 +57,9 @@ export function isHapticEnabled() {
 export function haptic(name = 'tap') {
   if (!isHapticEnabled()) return;
   if (typeof navigator === 'undefined' || typeof navigator.vibrate !== 'function') return;
+  // Chrome requires sticky user activation. Level-start feedback can run
+  // before the first gesture; skip it rather than trigger an intervention.
+  if (navigator.userActivation?.hasBeenActive === false) return;
 
   const pattern = typeof name === 'string'
     ? (PATTERNS[name] ?? PATTERNS.tap)

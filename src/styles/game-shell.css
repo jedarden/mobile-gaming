@@ -106,6 +106,33 @@ body {
 }
 
 /* ===== Win Overlay ===== */
+/* Runner games use the older overlay class alongside the game-overlay shell.
+   Keep closed dialogs out of the flex column; otherwise their controls consume
+   board height and can collapse the canvas on short phone viewports. */
+.overlay[aria-hidden] {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-overlay);
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-md);
+}
+
+.overlay.active[aria-hidden="false"] {
+  display: flex;
+}
+
+.overlay[aria-hidden] .overlay-content {
+  max-width: min(90vw, 360px);
+  max-height: calc(100dvh - 2 * var(--space-md));
+  overflow: auto;
+  padding: var(--space-lg);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-secondary);
+  color: var(--color-text-primary);
+}
+
 #win-overlay .game-overlay-content {
   background: linear-gradient(135deg, var(--color-bg-secondary) 0%, var(--color-bg-tertiary) 100%);
 }

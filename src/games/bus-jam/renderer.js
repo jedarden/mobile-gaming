@@ -545,19 +545,20 @@ class BusJamScene extends Phaser.Scene {
  * Create a Phaser game instance
  */
 export function createRenderer(canvas) {
-  let game = null;
   let scene = null;
+  let latestState = null;
+  let cellCallbacks = null;
   let reducedMotion = false;
   let colorBlindMode = false;
 
   const config = {
-    type: Phaser.AUTO,
-    canvas: canvas,
+    // Phaser requires an explicit renderer when reusing the supplied canvas.
+    type: Phaser.WEBGL,
+    canvas,
     width: canvas.parentElement.clientWidth,
     height: canvas.parentElement.clientHeight,
     backgroundColor: '#87CEEB',
     parent: canvas.parentElement,
-    scene: [BusJamScene],
     physics: { default: null },
     scale: {
       mode: Phaser.Scale.RESIZE,
@@ -590,29 +591,31 @@ export function createRenderer(canvas) {
   }
 
   function init(state, callbacks) {
-    game = new Phaser.Game(config);
+    latestState = state;
+    cellCallbacks = callbacks;
+    const game = new Phaser.Game(config);
 
-    game.scene.start('BusJamScene', {
-      state,
-      onCellTap: callbacks.onCellTap,
-      onCellHover: callbacks.onCellHover,
-      reducedMotion,
-      colorBlindMode
-    });
-
-    // Get reference to scene
-    game.scene.getScene('BusJamScene').events.once('create', () => {
-      scene = game.scene.getScene('BusJamScene');
+    // The game can restore saved state while Phaser is still booting.
+    game.events.once(Phaser.Core.Events.READY, () => {
+      scene = game.scene.add('BusJamScene', BusJamScene, true, {
+        state: latestState,
+        onCellTap: cellCallbacks.onCellTap,
+        onCellHover: cellCallbacks.onCellHover,
+        reducedMotion,
+        colorBlindMode
+      });
     });
   }
 
   function render(state, scale) {
+    latestState = state;
     if (scene) {
       scene.updateState(state);
     }
   }
 
   function setCallbacks(callbacks) {
+    cellCallbacks = callbacks;
     if (scene) {
       scene.onCellTap = callbacks.onCellTap;
       scene.onCellHover = callbacks.onCellHover;

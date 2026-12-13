@@ -3,6 +3,7 @@
  */
 
 import { test, expect } from '@playwright/test';
+import sharp from 'sharp';
 
 const GAMES = [
   ['brain-teaser', 'Brain Teaser'],
@@ -47,3 +48,38 @@ for (const [gameId, title] of GAMES) {
     await expect(page.locator('.back-link')).toHaveAttribute('href', '../../');
   });
 }
+
+test('Bus Jam renders the first board and accepts taps', async ({ page }) => {
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => {
+    if (message.type() === 'error' && message.text().includes('Failed to initialize Bus Jam')) {
+      errors.push(message.text());
+    }
+  });
+
+  await page.goto('/bus-jam/');
+  const canvas = page.locator('#game-canvas');
+  const passengers = page.locator('#passengers-display');
+  await expect(passengers).toHaveText('3');
+
+  const boardPosition = (x, y) => canvas.evaluate((element, point) => ({
+    x: point.x * element.clientWidth / element.width,
+    y: point.y * element.clientHeight / element.height,
+  }), { x, y });
+
+  // Sample the red bus body below its windows in the actual rendered frame.
+  await expect.poll(async () => {
+    const { x, y } = await boardPosition(90, 155);
+    const [red, green, blue] = await sharp(await canvas.screenshot({ scale: 'css' }))
+      .extract({ left: Math.floor(x), top: Math.floor(y), width: 1, height: 1 })
+      .removeAlpha().raw().toBuffer();
+    return red > 230 && red > green + 80 && red > blue + 80;
+  }, { message: 'the red bus is visible on the first board' }).toBe(true);
+
+  await canvas.tap({ position: await boardPosition(90, 150) });
+  await canvas.tap({ position: await boardPosition(150, 150) });
+  await expect(page.locator('#moves-display')).toHaveText('1');
+  await expect(passengers).toHaveText('0');
+  expect(errors).toEqual([]);
+});

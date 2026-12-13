@@ -147,7 +147,7 @@ export function getAdjacentIndices(index) {
 }
 
 /**
- * Preload adjacent games using modulepreload
+ * Prefetch adjacent production routes without executing their game modules.
  */
 function preloadAdjacentGames() {
   const { left, right } = getAdjacentIndices(currentGameIndex);
@@ -158,13 +158,14 @@ function preloadAdjacentGames() {
 
     // Check if already preloaded
     const existingPreload = document.querySelector(
-      `link[rel="modulepreload"][href*="/${game.id}/game.js"]`
+      `link[rel="prefetch"][href="/${game.id}/"]`
     );
     if (existingPreload) return;
 
     const link = document.createElement('link');
-    link.rel = 'modulepreload';
-    link.href = `/src/games/${game.id}/game.js`;
+    link.rel = 'prefetch';
+    link.as = 'document';
+    link.href = `/${game.id}/`;
     document.head.appendChild(link);
   });
 }

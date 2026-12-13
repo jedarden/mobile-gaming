@@ -130,7 +130,7 @@ class JellyShiftGame {
       // Initialize swipe navigation
       this.cleanupSwipeNav = initSwipeNav({
         currentGameId: GAME_ID,
-        container: document.body,
+        container: this.container,
         onSaveState: () => this.getStateForSwipeNav(),
         onLoadGame: (gameId) => this.handleSwipeNavLoad(gameId),
         onRestoreState: (state) => this.restoreStateFromSwipeNav(state)
