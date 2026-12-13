@@ -160,7 +160,7 @@ const stateExpression = `(() => {
     gameState:{waterSort:window.__wsGame?.state?{moves:window.__wsGame.state.moves,tubes:window.__wsGame.state.tubes}:null,
       pullPin:window.__ptpGame?.getState?.()?.pins?.map(p=>({id:p.id,removed:p.removed})),
       parking:window.__peGame?.state?{moves:window.__peGame.state.moves,vehicles:window.__peGame.state.vehicles}:null},
-    ui:[...document.querySelectorAll('#score-display,#moves-display,#level-display,#level-indicator')].map(e=>[e.id,e.textContent]),
+    ui:[...document.querySelectorAll('#score-display,#moves-display,#level-display,#level-indicator,#block-count,#progress-display,#progress-value,#pin-count,.mg-retry-overlay.mg-visible .mg-retry-title')].map(e=>[e.id||e.className,e.textContent]),
     canvas:!!document.querySelector('#game-canvas,#game-container canvas'),url:location.href };
 })()`;
 const layoutExpression = `(() => {
@@ -276,7 +276,10 @@ export async function run(o) {
       try { if (await evaluate(`performance.timeOrigin !== ${JSON.stringify(previousOrigin)} && location.href.startsWith(${JSON.stringify(url)}) && document.readyState==='complete' && !!${canvasExpression}`)) return; } catch (e) { if (stopping) throw e; }
       await sleep(100);
     }
-    throw new Error('Game readiness timeout (loaded document and canvas)');
+    const observed=await evaluate(`({url:location.href,ready:document.readyState,origin:performance.timeOrigin,previousOrigin:${JSON.stringify(previousOrigin)},
+      viewport:[innerWidth,innerHeight],controller:navigator.serviceWorker?.controller?.scriptURL,
+      canvas:[...document.querySelectorAll('canvas')].map(e=>({id:e.id,width:e.width,height:e.height,rect:e.getBoundingClientRect().toJSON()}))})`).catch(e=>({diagnosticError:errorText(e)}));
+    throw new Error('Game readiness timeout (loaded document and canvas): '+JSON.stringify(observed));
   };
   const navigation = async (url, reload = false) => {
     const previousOrigin = await evaluate('performance.timeOrigin');
@@ -312,6 +315,12 @@ export async function run(o) {
     } else if(game==='save-the-character') {
       // renderer calculateLayout: 390x844 design, first choice at height-260+30.
       paths=[[[b.x+b.w*.5,b.y+b.h*(844-260+30)/844]]];inputPlan='renderer first choice center, live visible Phaser canvas';
+    } else if(game==='bus-jam') {
+      paths=[[[b.x+90*b.w/b.cw,b.y+150*b.h/b.ch]],[[b.x+150*b.w/b.cw,b.y+150*b.h/b.ch]]];
+      inputPlan='first-board bus selection and adjacent boarding move, production regression coordinates';
+    } else if(game==='brain-teaser') {
+      paths=[[[b.x+195*b.w/b.cw,b.y+300*b.h/b.ch]]];
+      inputPlan='first-board center cup, source level target bounds';
     }
     for (const path of paths) await touch(path);
     await sleep(game==='water-sort'?600:100);
@@ -518,6 +527,7 @@ export async function run(o) {
         r.status=o.testMode?'incomplete-test-mode':'measured';
       } catch(e) {
         r.reason=errorText(e); r.status='incomplete';
+        if(!stopping&&Date.now()+3000<o.deadline)await snapshot(r,'incomplete-'+r.phase,'failure-observation').catch(()=>{});
         if (stopping || Date.now()>=o.deadline || /temperature|Celsius|Control action|CDP disconnected/i.test(r.reason)) { stopReason ||= r.reason; stopping=true; }
       } finally {
         r.finishedAt=iso();
