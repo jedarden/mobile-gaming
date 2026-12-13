@@ -26,15 +26,19 @@ def main():
     parser.add_argument("--commit", required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--source-port", type=int, default=18871)
+    parser.add_argument("--games", help="comma-separated subset for a focused recheck")
     parser.add_argument("--notify-task")
     parser.add_argument("--pilot", action="store_true", help="two-second test-mode soaks, never acceptance")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
     if len(args.commit) != 40 or any(c not in "0123456789abcdef" for c in args.commit):
         parser.error("--commit must be the full source commit")
-    batches = [GAMES[i:i + 3] for i in range(0, len(GAMES), 3)]
+    selected = sorted(set(args.games.split(","))) if args.games else GAMES
+    if not selected or any(game not in GAMES for game in selected):
+        parser.error("--games must name existing game routes")
+    batches = [selected[i:i + 3] for i in range(0, len(selected), 3)]
     if args.dry_run:
-        print(json.dumps({"games": GAMES, "batches": batches, "devices": args.device,
+        print(json.dumps({"games": selected, "batches": batches, "devices": args.device,
                           "soakSeconds": 2 if args.pilot else 900, "maxLeaseMinutes": 54}, indent=2))
         return
     output = args.output.resolve()

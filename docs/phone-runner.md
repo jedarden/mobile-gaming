@@ -80,6 +80,9 @@ transient user service, with a finite runtime and `KillSignal=SIGINT`. An option
 for review; it does not close the bead or grant further authority. Stop the
 task-specific preview service after the last review. A short `--pilot` run uses
 two-second soaks and is always incomplete for acceptance.
+Use `--games merge-games` (or another comma-separated subset) on the coordinator
+for a focused later recheck; select a fresh evidence root and the exact fixed
+game commit and production preview. It never reuses or overwrites an earlier run.
 
 The parent acquires the specified nonblocking phone locks, checks reservations,
 creates/registers the owned target, handles SSH/ADB ports and serials, provides
