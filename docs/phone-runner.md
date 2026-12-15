@@ -38,14 +38,57 @@ unconfirmed and must be finished by the parent.
 ## Wrapper contract
 
 `scripts/phone-session.py` implements the physical lease on codinghome and a
-bounded remote guard on bench. It preserves existing lock inodes and takes
-Samsung's bench locks or Pixel's codinghome locks in the recorded order. Pixel
+bounded remote guard on bench. **Every lease is routed through the shared
+research-scheduling phone queue before anything touches adb, locks or SSH** (see
+below). It preserves existing lock inodes and takes Samsung's bench locks or
+Pixel's codinghome locks in the recorded order. Pixel
 requires `adb-check` to print `connected`; every actual ADB call has an explicit
 serial. The remote guard restores settings and its target/ports after SSH EOF,
 signals or its 55 minute deadline. The local deadline is 54 minutes. Entry and
 each control action enforce the overnight window, stopping by 08:25 ET to allow
 cleanup before 08:30. Research ledgers must exist and have no unclosed reservation.
 Pixel's battery monitor timer is restored to its original active/inactive state.
+
+### Phone queue routing
+
+The lease reserves the device through the installed `phoneq` client
+(`~/.local/lib/research-scheduling/phoneq.py`; Pixel is settled on codinghome,
+Samsung over SSH on bench) against the shared research-scheduling Budget — the
+same queue the research lanes and the operator use. The reviewed lane presented
+to the queue is the **account-free game lane**: games run in an owned,
+signed-out Chrome tab; no accounts are touched. `--queue-reason` names the lane
+and batch (`phone-night.py` supplies games and commit per batch).
+
+The lifecycle is: `request` a hold (default `--queue-minutes 55`, capped at 60,
+covering the 54-minute lease alarm) → poll `status` until that hold is granted
+(`--queue-wait-seconds`, default 480) → acquire the physical locks → run the
+lease → release the hold in the finally block, after the locks are already free
+so a queued consumer can be granted immediately. The hold is requested before
+the locks are taken, so the queue's own both-locks-free handover check never
+deadlocks against this lease. While the hold is live, research lanes refuse to
+reserve the device; the phone appears taken in `phoneq status` for the whole
+lease. There is no direct-lock fallback: if the queue is unreachable, the lease
+refuses.
+
+Interlocks:
+
+- A request reply with `closure_verified: false` refuses the lease: automated
+  work stays blocked until a reviewed recovery clears the ledger.
+- A granted hold may have preempted a research lane; that lane stays unclosed
+  (`outcome: preempted`, `closure: false`) by design. This lease's own ledger
+  guard then refuses to drive the phone — preemption never shortcuts closure.
+  The producer workspace owns recovery review.
+- Release policy: refused before device contact, or cleanup fully verified →
+  release. Reached the device but cleanup did not verify → the hold is
+  deliberately **left to expire** (recorded in `queue.json`), so no later
+  consumer can be granted a phone this lease never proved clean.
+- `--queue-command` overrides the client argv (JSON array); tests inject a fake
+  client and never touch the live Budget.
+
+Each lease writes `queue.json` in its output directory: hold ID, reason,
+minutes, grant timestamp, release outcome and every request/status/release
+event with return codes. `phone-night.py` copies the hold ID and release
+outcome into its `night.json` batch records.
 
 Start a local production preview on codinghome at port 18871, from an archive of
 the supplied commit, then use a **new** evidence root. Three-game batches fit

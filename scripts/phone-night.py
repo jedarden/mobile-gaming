@@ -39,7 +39,8 @@ def main():
     batches = [selected[i:i + 3] for i in range(0, len(selected), 3)]
     if args.dry_run:
         print(json.dumps({"games": selected, "batches": batches, "devices": args.device,
-                          "soakSeconds": 2 if args.pilot else 900, "maxLeaseMinutes": 54}, indent=2))
+                          "soakSeconds": 2 if args.pilot else 900, "maxLeaseMinutes": 54,
+                          "queueHoldMinutes": 55}, indent=2))
         return
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
@@ -87,7 +88,10 @@ def main():
                 expiry = dt.datetime.now(dt.timezone.utc) + dt.timedelta(minutes=50)
                 command = [sys.executable, str(ROOT / "scripts/phone-session.py"), "--device", device,
                            "--cdp-port", str(cdp_port), "--web-port", str(web_port),
-                           "--source-port", str(args.source_port), "--output", str(directory), "--",
+                           "--source-port", str(args.source_port), "--output", str(directory),
+                           "--queue-reason", f"mobile-gaming account-free game lane: {device} batch {index:02} "
+                                             f"games={','.join(games)} commit={args.commit[:12]}",
+                           "--",
                            "node", str(ROOT / "scripts/phone-runner.mjs"), "--commit", args.commit,
                            "--evidence-dir", str(results), "--device-json", str(directory / "device.json"),
                            "--lease-expires", expiry.isoformat(), "--hard-end-et", "08:25", "--games", ",".join(games),
@@ -112,6 +116,11 @@ def main():
                 record["exitCode"] = code
                 cleanup_file = directory / "cleanup.json"
                 cleanup = json.loads(cleanup_file.read_text()) if cleanup_file.exists() else {}
+                queue_file = directory / "queue.json"
+                if queue_file.exists():
+                    hold = json.loads(queue_file.read_text())
+                    record["queueHold"] = {"id": hold.get("holdId"), "grantedAt": hold.get("grantedAt"),
+                                           "released": hold.get("released")}
                 record["cleanupVerified"] = bool(cleanup and not cleanup.get("errors") and all(cleanup.get(k) for k in PROOF_KEYS))
                 if not record["cleanupVerified"]:
                     record["state"] = "blocked:cleanup unverified or lease refused; no retry"

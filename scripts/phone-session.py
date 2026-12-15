@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Bounded physical-phone lease and Android hooks for phone-runner.mjs.
 
-Run on codinghome. The remote guard owns restoration even if SSH disappears.
-Only its explicitly created Chrome target may be inspected or closed.
+Run on codinghome. The lease reserves the device through the shared
+research-scheduling phone queue before touching adb, locks or SSH, and
+releases the hold on every exit path. The remote guard owns restoration
+even if SSH disappears. Only its explicitly created Chrome target may be
+inspected or closed.
 """
 import argparse
 import contextlib
@@ -26,6 +29,13 @@ from zoneinfo import ZoneInfo
 SETTINGS = [("system", "font_scale"), ("system", "accelerometer_rotation"),
             ("system", "user_rotation"), ("system", "screen_off_timeout"),
             ("global", "stay_on_while_plugged_in")]
+PROOF_KEYS = ("target_closed", "settings_restored", "launcher", "ports_removed", "locks_released")
+QUEUE_POLL_SECONDS = 5
+
+
+def default_queue_reason(device):
+    return ("mobile-gaming account-free game lane on " + device + ": physical game tests "
+            "in an owned Chrome tab; no accounts, no sign-in; settings recorded and restored")
 
 
 def window_open():
@@ -54,6 +64,146 @@ def take_lock(path):
         os.close(fd)
         raise
     return fd
+
+
+def cleanup_verified(cleanup):
+    return bool(cleanup) and not cleanup.get("errors") and all(cleanup.get(k) for k in PROOF_KEYS)
+
+
+def settle_queue_release(queue, ready, cleanup):
+    """End the queue hold according to what the lease proved.
+
+    Refused before device contact or fully verified cleanup: release, the
+    phone is free and clean. Reached the device but cleanup did not verify:
+    leave the hold to its own minutes deadline so no later consumer can be
+    granted a phone this lease never proved clean. Returns whether cleanup
+    was verified.
+    """
+    verified = cleanup_verified(cleanup)
+    if queue.hold_id:
+        if not ready:
+            queue.release("lease refused before device contact")
+        elif verified:
+            queue.release("lease complete; cleanup verified")
+        else:
+            queue.leave_to_expire("cleanup unverified; no later consumer may treat this phone as clean")
+    return verified
+
+
+class PhoneQueue:
+    """Reserve the device through the shared research-scheduling phone queue.
+
+    The installed phoneq client owns hold identity and grant ordering against
+    the authoritative Budget: pixel is settled on codinghome, samsung over SSH
+    on bench. The lease asks for a hold first and only drives the phone while
+    that hold is granted; other queue consumers and research lanes see the
+    device as taken for the whole lease. No direct-lock fallback exists: if the
+    queue cannot be reached, the lease refuses.
+    """
+
+    def __init__(self, command, device, reason, minutes, wait_seconds):
+        self.command = list(command)
+        self.device = device
+        self.reason = reason
+        self.minutes = minutes
+        self.wait_seconds = wait_seconds
+        self.hold_id = None
+        self.granted_at = None
+        self.released = None
+        self.events = []
+
+    def _record(self, event):
+        event["at"] = dt.datetime.now(dt.timezone.utc).isoformat()
+        self.events.append(event)
+        return event
+
+    def _run(self, *cli, timeout):
+        event = self._record({"cli": list(cli)})
+        try:
+            result = subprocess.run([*self.command, *cli], capture_output=True, text=True,
+                                    timeout=timeout)
+        except (OSError, subprocess.SubprocessError) as error:
+            event["error"] = str(error)[:300]
+            raise RuntimeError("phone queue " + cli[0] + " unavailable: " + str(error)[:200]) from error
+        event["returncode"] = result.returncode
+        try:
+            event["reply"] = json.loads(result.stdout) if result.stdout.strip() else {}
+        except ValueError:
+            event["reply_text"] = result.stdout[:400]
+        if result.stderr.strip():
+            event["stderr"] = result.stderr.strip()[:400]
+        if result.returncode:
+            detail = event.get("stderr") or json.dumps(event.get("reply") or event.get("reply_text") or "")
+            raise RuntimeError("phone queue " + cli[0] + " failed: " + detail[:250])
+        return event["reply"]
+
+    def acquire(self):
+        """Request a hold and return only once it is granted (state held)."""
+        if not (1 <= self.minutes <= 60):
+            raise RuntimeError("queue hold must be between 1 and 60 minutes")
+        if not isinstance(self.reason, str) or not self.reason.strip():
+            raise RuntimeError("queue hold reason required")
+        reply = self._run("request", "--phone", self.device, "--reason", self.reason.strip()[:400],
+                          "--minutes", str(self.minutes), timeout=90)
+        self.hold_id = reply.get("id")
+        if not self.hold_id:
+            raise RuntimeError("phone queue request returned no hold ID")
+        if reply.get("state") == "unavailable":
+            # The request may still have been committed; hold_id is kept so the
+            # finally block can inspect or release that exact hold.
+            raise RuntimeError("phone queue request outcome unknown: "
+                               + str(reply.get("warning", ""))[:200])
+        if reply.get("closure_verified") is False:
+            raise RuntimeError("phone queue reports unverified app closure; "
+                               "automated work stays blocked")
+        if reply.get("state") != "held":
+            deadline = time.monotonic() + self.wait_seconds
+            while True:
+                if time.monotonic() >= deadline:
+                    raise RuntimeError("phone queue hold not granted within "
+                                       + str(self.wait_seconds) + "s; releasing it")
+                time.sleep(QUEUE_POLL_SECONDS)
+                status = self._run("status", "--json", timeout=45)
+                entry = next((phone for phone in status.get("phones", [])
+                              if phone.get("phone") == self.device), None)
+                if entry is None or entry.get("state") == "unavailable":
+                    continue
+                current = entry.get("current") or {}
+                if entry.get("state") == "held" and current.get("id") == self.hold_id:
+                    break
+                if entry.get("state") in ("idle", "running"):
+                    raise RuntimeError("phone queue hold " + self.hold_id
+                                       + " is no longer pending (state " + entry["state"] + ")")
+        self.granted_at = self._record({"granted": True})["at"]
+        return self.hold_id
+
+    def release(self, why):
+        """Release the hold; failures are recorded, never raised from cleanup."""
+        if not self.hold_id or self.released:
+            return None
+        self.released = why
+        try:
+            reply = self._run("release", self.hold_id, timeout=60)
+            self._record({"released": why, "state": reply.get("state")})
+            return reply
+        except Exception as error:
+            # The hold also expires on its own minutes deadline.
+            self._record({"release_failed": why, "error": str(error)[:300]})
+            return None
+
+    def leave_to_expire(self, why):
+        """Keep a granted hold after unverified cleanup so the phone stays
+        reserved until a human reviews; releasing would present it as clean."""
+        if self.released:
+            return
+        self.released = "left-to-expire: " + why
+        self._record({"left_to_expire": True, "why": why})
+
+    def save(self, path):
+        path.write_text(json.dumps({
+            "schema": "phone-lease-queue/v1", "device": self.device, "reason": self.reason,
+            "minutes": self.minutes, "holdId": self.hold_id, "grantedAt": self.granted_at,
+            "released": self.released, "events": self.events}, indent=2) + "\n")
 
 
 def remote_guard(args):
@@ -267,6 +417,15 @@ def local_session(args):
     ready = None
     timer_was_active = False
     cleanup = None
+    try:
+        queue_command = [str(part) for part in json.loads(args.queue_command)]
+    except (ValueError, TypeError) as error:
+        raise RuntimeError("invalid --queue-command JSON argv: " + str(error)) from error
+    if not queue_command or not all(queue_command):
+        raise RuntimeError("--queue-command must be a non-empty JSON argv array")
+    queue = PhoneQueue(queue_command, args.device,
+                       args.queue_reason.strip() or default_queue_reason(args.device),
+                       args.queue_minutes, args.queue_wait_seconds)
 
     def stop(_sig, _frame):
         raise TimeoutError("local phone lease interrupted or expired")
@@ -299,6 +458,11 @@ def local_session(args):
         signal.signal(sig, stop)
     signal.alarm(54 * 60)
     try:
+        # The hold is granted against free locks before this process takes any,
+        # so the queue's own handover check never deadlocks against us. While
+        # the hold is live, research lanes refuse to reserve the device.
+        queue.acquire()
+        queue.save(output / "queue.json")
         if args.device == "pixel":
             check = subprocess.run(["adb-check"], capture_output=True, text=True, timeout=15)
             if check.returncode or check.stdout.strip() != "connected":
@@ -423,7 +587,18 @@ ws.onerror = () => {clearTimeout(timer);process.exit(3);};
                 locks.clear()
         for fd in reversed(locks):
             os.close(fd)
-        if ready and (not cleanup or cleanup["errors"] or not all(cleanup.get(k) for k in ("target_closed", "settings_restored", "launcher", "ports_removed", "locks_released"))):
+        # Queue release comes last: the phone is fully done and the locks are
+        # already free, so a queued consumer can be granted immediately.
+        cleanup_ok = cleanup_verified(cleanup)
+        try:
+            settle_queue_release(queue, ready, cleanup)
+            queue.save(output / "queue.json")
+        except Exception as error:
+            # Evidence write failure must not mask the lease outcome, but the
+            # lease also cannot count as fully verified without it.
+            cleanup_ok = False
+            print(json.dumps({"queue_evidence_error": str(error)[:300]}), flush=True)
+        if ready and not cleanup_ok:
             raise RuntimeError("phone cleanup not fully verified; inspect cleanup.json")
 
 
@@ -439,6 +614,15 @@ def main():
     parser.add_argument("--source-port", type=int, default=18871)
     parser.add_argument("--output")
     parser.add_argument("--preflight", action="store_true")
+    parser.add_argument("--queue-command",
+                        default=json.dumps([sys.executable, str(Path.home() / ".local/lib/research-scheduling/phoneq.py")]),
+                        help="JSON argv of the installed research-scheduling phoneq client")
+    parser.add_argument("--queue-minutes", type=int, default=55,
+                        help="queue hold minutes; must cover the whole lease, at most 60")
+    parser.add_argument("--queue-wait-seconds", type=int, default=480,
+                        help="how long to wait for a queued hold to be granted")
+    parser.add_argument("--queue-reason", default="",
+                        help="hold reason naming the reviewed account-free game lane (default supplies it)")
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     if args.remote:
