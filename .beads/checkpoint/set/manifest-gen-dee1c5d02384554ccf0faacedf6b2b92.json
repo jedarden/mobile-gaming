@@ -7,11 +7,11 @@
     "shard_split": 98304,
     "shard_target": 32768
   },
-  "created_at": "2026-12-15T06:22:03.145410923Z",
-  "event_count": 1084,
+  "created_at": "2026-12-15T06:32:32.212040339Z",
+  "event_count": 1086,
   "format": "checkpoint-set-v2",
   "issue_count": 118,
-  "max_local_ingestion_sequence": 1084,
+  "max_local_ingestion_sequence": 1086,
   "profile": "native-v1",
   "receipt_count": 0,
   "redaction_record_count": 0,
@@ -230,13 +230,13 @@
       "sha256": "207a738c6948488085ef63d16660e0ac7da3d4bb8e1a347c3907cdeea08a999b"
     },
     {
-      "byte_length": 38665,
+      "byte_length": 41889,
       "class": "issue",
       "has_oversize_records": false,
-      "path": "set/shard/5c3889f2eb447d7ec026aeeeaea686b8ce3d7b9dd0d085a5af02b9380f9702ce.jsonl",
+      "path": "set/shard/cd3ad585e31bd54a4f0e8c9acf1954b3d9037bde98f569d860e32932a2a3f086.jsonl",
       "prefix": "mobgame-7",
       "record_count": 8,
-      "sha256": "5c3889f2eb447d7ec026aeeeaea686b8ce3d7b9dd0d085a5af02b9380f9702ce"
+      "sha256": "cd3ad585e31bd54a4f0e8c9acf1954b3d9037bde98f569d860e32932a2a3f086"
     },
     {
       "byte_length": 52370,
@@ -320,11 +320,11 @@
       "sha256": "a7c9924498462f0bd0e70f233e9aa12d5dd9850703d4c5d72bed79346ce02758"
     }
   ],
-  "snapshot_sequence": 1084,
+  "snapshot_sequence": 1086,
   "store_uuid": "e7306292-440c-b7cd-004b-6fcfdf2db163",
   "tail": {
-    "byte_length": 48741,
-    "event_count": 118,
+    "byte_length": 52006,
+    "event_count": 120,
     "has_oversize_records": false,
     "origin_range": {
       "first": [
@@ -333,15 +333,15 @@
       ],
       "last": [
         "e7306292-440c-b7cd-004b-6fcfdf2db163",
-        1084
+        1086
       ]
     },
-    "path": "set/seg/4b75adfc4a6563f7bd5e5c28e800c51583b396b3680d7bfb23a5aab0506384e8.jsonl",
+    "path": "set/seg/fee08b5b2aa2a09f8bdc9b7b5df02703336d5def5b69b419f3232a17b0befc76.jsonl",
     "sequence_range": [
       967,
-      1084
+      1086
     ],
-    "sha256": "4b75adfc4a6563f7bd5e5c28e800c51583b396b3680d7bfb23a5aab0506384e8"
+    "sha256": "fee08b5b2aa2a09f8bdc9b7b5df02703336d5def5b69b419f3232a17b0befc76"
   },
-  "total_record_count": 1298
+  "total_record_count": 1300
 }
